@@ -24,7 +24,7 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/regular/style.css">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/fill/style.css">
     <!-- ?v= forces browsers to fetch new files after each release (GitHub Pages caches 10 minutes). Bump on every release. -->
-    <link rel="stylesheet" href="style.css?v=20261229-9">
+    <link rel="stylesheet" href="style.css?v=20261230-1">
 
 </head>
 <body class="overflow-hidden">
@@ -33,7 +33,14 @@
     <div id="map"></div>
 
     <!-- Report export: frame over the map + options panel (map stays pannable) -->
-    <div id="export-frame" class="hidden" aria-hidden="true" inert></div>
+    <div id="export-frame" class="hidden"></div>
+    <div id="legend-sizer" popover role="group" aria-label="จัดคำอธิบายสัญลักษณ์">
+        <label for="legend-size">ขนาด</label>
+        <input id="legend-size" type="range" min="50" max="200" step="5" aria-describedby="legend-percent" autofocus>
+        <output id="legend-percent" for="legend-size"></output>
+        <button type="button" id="legend-reset" title="คืนขนาดและตำแหน่งเดิม">คืนค่าเดิม</button>
+        <button type="button" popovertarget="legend-sizer" popovertargetaction="hide" aria-label="ปรับคำอธิบายเสร็จแล้ว">✓</button>
+    </div>
     <div id="export-panel" class="hidden" role="dialog" aria-labelledby="export-panel-title">
         <div class="export-panel-head">
             <div>
@@ -46,6 +53,7 @@
                 </button>
                 <button id="save-frame" type="button" class="export-btn-secondary">จำกรอบ</button>
                 <button id="arrange-frame" title="จัดหมุด วง และป้ายในภาพโดยคงพิกัดจริง ลดขนาดวงเมื่อพื้นที่ไม่พอ" type="button" class="export-btn-secondary">จัดอัตโนมัติ</button>
+                <button id="report-check" type="button" class="export-btn-secondary" aria-haspopup="dialog">ตรวจภาพ<span id="report-count" hidden></span></button>
             </div>
             <button id="export-collapse" type="button" aria-expanded="true" aria-controls="export-settings" class="export-btn-secondary">ย่อแผง</button>
             <button id="export-run-btn" type="button" class="export-btn-primary">ส่งออก PNG</button>
@@ -99,8 +107,16 @@
             <div class="export-checks">
                 <label><input type="checkbox" id="export-north" checked> ลูกศรทิศเหนือ</label>
                 <label><input type="checkbox" id="export-scale" checked> มาตราส่วน</label>
-                <label><input type="checkbox" id="export-legend" checked> คำอธิบายสัญลักษณ์</label>
+                <div class="export-legend-options">
+                    <label><input type="checkbox" id="export-legend" checked> คำอธิบายสัญลักษณ์</label>
+                    <button type="button" id="export-legend-edit" popovertarget="legend-sizer" aria-label="ปรับขนาดคำอธิบายสัญลักษณ์" title="ปรับขนาดคำอธิบายสัญลักษณ์"><i class="ph ph-sliders-horizontal" aria-hidden="true"></i></button>
+                </div>
                 <label><input type="checkbox" id="export-labels" checked> ป้ายชื่อหมุด</label>
+                <div class="base-fade">
+                    <label><input type="checkbox" id="frame-fade"> พื้นหลังจาง</label>
+                    <input type="range" id="frame-base-fade" aria-label="ความจางของแผนที่พื้นหลังในภาพ" min="0" max="90" value="0">
+                    <output for="frame-base-fade">0%</output>
+                </div>
             </div>
             <details id="report-template">
                 <summary>แม่แบบรายงาน · โครงการ เลขรูป และโลโก้</summary>
@@ -127,6 +143,18 @@
         <button id="basemap-alternative" class="export-btn-secondary"></button>
         <button id="basemap-dismiss" aria-label="ปิดคำเตือนแผนที่">×</button>
     </aside>
+    <dialog id="report-review" class="decision" aria-labelledby="review-title" aria-describedby="review-status">
+        <header>
+            <h3 id="review-title">ตรวจก่อนส่งออก</h3>
+            <p id="review-status"></p>
+        </header>
+        <div id="review-results"></div>
+        <p id="review-guide"></p>
+        <form method="dialog">
+            <button type="button" id="review-arrange" class="export-btn-primary">จัดอัตโนมัติแล้วตรวจซ้ำ</button>
+            <button value="close" class="export-btn-secondary" autofocus>ปิด</button>
+        </form>
+    </dialog>
     <dialog id="crop-warning" class="decision" aria-labelledby="crop-title">
         <h3 id="crop-title">ตรวจภาพก่อนส่งออก</h3>
         <p id="crop-summary" hidden></p>
@@ -321,7 +349,10 @@
                     <label class="survey-line"><input type="checkbox" id="batch-both"> เช้า (เย็น)</label>
                 </div>
                 <label>เลขรูปเริ่มต้น<input type="number" id="batch-start" value="1" min="1" max="99999"></label>
-                <button class="primary" id="batch-run">ส่งออก ZIP</button>
+                <div class="work-actions">
+                    <button type="button" id="batch-check" aria-haspopup="dialog">ตรวจทั้งชุด</button>
+                    <button class="primary" id="batch-run">ส่งออก ZIP</button>
+                </div>
                 <p id="batch-error" role="alert"></p>
             </details>
         </section>
@@ -354,7 +385,14 @@
           <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h2m4 0h10M4 12h2m4 0h10M4 18h2m4 0h10" /></svg>
       <span class="tool-label">สัญลักษณ์</span></button>
     </div>
-    <div id="layer-panel" class="hidden basemap-panel"><div id="layer-options" role="group" aria-label="แผนที่พื้นหลัง"></div></div>
+    <div id="layer-panel" class="hidden basemap-panel">
+        <div class="base-fade">
+            <label class="survey-line"><input type="checkbox" id="map-fade"> พื้นหลังจาง</label>
+            <input type="range" id="map-base-fade" aria-label="ความจางของแผนที่พื้นหลัง" min="0" max="90" value="0">
+            <output for="map-base-fade">0%</output>
+        </div>
+        <div id="layer-options" role="group" aria-label="แผนที่พื้นหลัง"></div>
+    </div>
             <div class="survey-line"><h3>ชั้นข้อมูลที่แสดง</h3><button id="show-all-layers">แสดงทั้งหมด</button></div>
             <div id="survey-layers"></div>
             <label class="survey-line"><input type="checkbox" id="lock-pins"> ล็อกการลากหมุดทุกประเภท</label>
@@ -821,6 +859,13 @@
                     </div>
                     <h3>รถมาจากทิศใด</h3>
                     <div id="tmc-directions" role="group" aria-label="ทิศทางขาเข้า"></div>
+                    <details class="work-box" id="tmc-totals">
+                        <summary>ยอดเข้า–ออกแต่ละขา <span id="tmc-total-status" role="status"></span></summary>
+                        <table>
+                            <caption>ปริมาณฐาน (คัน/ชม.) รวมเฉพาะช่องที่กรอก แตะยอดที่ขาดเพื่อกรอกช่องแรกที่ว่าง</caption>
+                            <thead><tr><th scope="col">ขาถนน</th><th scope="col">เวลา</th><th scope="col">ขาเข้า</th><th scope="col">ขาออก</th></tr></thead>
+                        </table>
+                    </details>
                     <details class="work-box" id="arm-editor">
                         <summary>มุมและช่องจราจรของขาที่เลือก</summary>
                         <div class="tmc-options">
@@ -833,7 +878,7 @@
                     </details>
                     <div id="tmc-inputs"></div>
                     <p id="tmc-key"></p>
-                    <p>หน่วย คัน/ชม. เว้นว่างเพื่อซ่อนลูกศร กรอก 0 เพื่อแสดงค่าศูนย์</p>
+                    <p>หน่วย คัน/ชม. เว้นว่างเพื่อซ่อนลูกศร กรอก 0 เพื่อแสดงค่าศูนย์ แตะลูกศรหรือตัวเลขบนผังเพื่อแก้ไข</p>
                 </div>
             </div>
             <p id="tmc-error" role="alert"></p>
@@ -861,7 +906,7 @@
          (The former leaflet-geometryutil@0.10.1/dist/... URL does not exist and always returned 404.) -->
 
     <!-- Link to your custom JS file. 'defer' makes it run after the HTML is parsed. -->
-    <script src="script.js?v=20261229-9" defer></script>
+    <script src="script.js?v=20261230-1" defer></script>
 
 </body>
 </html>
