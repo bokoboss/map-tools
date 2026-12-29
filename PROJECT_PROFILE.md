@@ -4,9 +4,9 @@
 - Project name: Map Tools
 - Repository URL: https://github.com/bokoboss/map-tools
 - Live app: https://bokoboss.github.io/map-tools/ (GitHub Pages, branch `main`, root)
-- Authoritative local path: `C:\MyRD\map-tools`
+- Primary local checkout: `C:\MyRD\map-tools`. Check the active workspace path, branch, HEAD and working tree before editing. Separate clones can share a branch name and still contain different uncommitted changes.
 - Primary branch: `main`
-- Product: pin + multi-radius map tool for traffic-count station plans (TMC / MB / UT / PC / OD), with drawing, report export and data exchange
+- Product: traffic survey planning (TMC / MB / UT / PC / OD), turning counts, routing, GIS exchange and report maps
 
 ## History and current baseline
 - 2025-07: original Gemini-built single-file Leaflet tool (commit `5f48235`).
@@ -15,18 +15,19 @@
 - Accepted runtime: the static app at the root (`index.html`, `script.js`, `style.css`).
 
 ## Technology stack
-- Static HTML/CSS/JavaScript, no build step; libraries pinned from CDNs
+- Static HTML/CSS/JavaScript, no build step. Libraries load from CDNs.
 - Map: Leaflet 1.9.4 + Leaflet.draw 1.0.4 (the only drawing/editing engine)
 - Optional vector basemaps: maplibre-gl 5.24.1 + @maplibre/maplibre-gl-leaflet 0.1.4, OpenFreeMap + VersaTiles styles (no API key), loaded only when chosen; no CARTO tiles (they now require a key)
-- Styling: Tailwind Play CDN + `style.css`; Sarabun font (Google Fonts, loaded with `crossorigin="anonymous"` so exports can embed it)
+- Styling: Tailwind Play CDN, Phosphor Icons 2.1.1, `style.css` and Sarabun (Google Fonts, loaded with `crossorigin="anonymous"` so exports can embed it)
 - Export: modern-screenshot 4.7.0 for paper-size PNG; html2canvas 1.4.1 for screen export and as fallback
 - Colour picker: iro.js 5
-- Tests: Playwright (Chromium) scripts in `tests/e2e/`, Node 22
+- On demand: Proj4js 2.15.0 for UTM, ExcelJS 4.4.0 for TMC workbooks and JSZip 3.10.1 for batch PNG exports. Valhalla supplies routes and isochrones.
+- Tests: Playwright 1.62.1 (Chromium) scripts in `tests/e2e/`, Node 22 in CI
 
 ## Standard commands
 ### Local run
 ```text
-python -m http.server 8000
+python -m http.server 8000 --bind 127.0.0.1
 ```
 Then open http://localhost:8000/
 
@@ -37,14 +38,16 @@ npm install
 npx playwright install chromium
 npm test
 ```
-`npm test` serves the repository root on 127.0.0.1:8765 and runs suites `01`–`05` in order.
+`npm test` serves the repository root on 127.0.0.1:8765 and runs suites `01`–`23` in order. Each run creates its own `tests/e2e/.output/run-*` directory. Keep screenshots, demonstration files and review exports under `output/` out of commits.
 
 ## Architecture / invariants
-- One page, one script. State lives in Leaflet layers (`markers`, `drawnItems`); `serializeProject()` / `loadProject()` are the only save/load path (also used by autosave and undo/redo).
+- One page, one script. Leaflet layers (`markers`, `drawnItems`) and survey state use `serializeProject()` / `loadProject()` for files, autosave and undo/redo. File and autosave reads go through `openSavedProject()` to guard against unrelated JSON and roll back incomplete loads.
 - Project file format v2: `markers[]` (labelText, markerColor, pointType, code, latlng, radii) and `shapes[]` (text, arrow, circle, geojson). `drawnShapes` GeoJSON is also written for GIS use. Files from the original tool (no `shapes`) must still open, with arrows re-paired.
 - Survey point types and code prefixes live in `SURVEY_TYPES`; both TMC types share numbering.
+- Optional `survey` data includes layer visibility, pin locking, traffic flows, stored routes, TMC diagrams, movement colors, balance checks, scenarios, saved views and the embedded plan. Existing v2 files without these fields must open.
+- Keep TMC movement indices stable for existing four-arm data. Distinguish zero from a blank count. A scenario has its own counts and flows. Saved report views may override the layout without moving the survey coordinates.
 - All user, file, geocoder and CSV text is escaped before it reaches HTML.
-- Autosave key `map-tools-classic:autosave` in localStorage (same origin as before the move, so existing autosaves carry over).
+- Autosave key `map-tools-classic:autosave` in localStorage. Retry failed writes and preserve unreadable backups on startup. The report template uses a separate key, `map-tools-classic:report-template`.
 - Undo/redo uses whole-project snapshots (100 steps, in memory only).
 - Paper export resizes the map container onto the on-screen frame, captures, then restores the exact view (`setView … reset: true`).
 - Vector basemaps need `preserveDrawingBuffer`; paper export temporarily raises the MapLibre pixel ratio and restores it.
@@ -54,13 +57,14 @@ npm test
 - Save/open round trip of every feature type, plus opening original-format files.
 - Survey types, auto codes, legend (included in exports), CSV export/import round trip, KML export.
 - Quick pin mode, optional names, undo/redo, autosave restore.
-- Screen export ("ตามหน้าจอ") behaves as the original export.
+- Full-screen export ("เต็มจอ") uses viewport pixels. For paper, preset and custom images, check clipped TMC diagrams and labels before capture. Restore the map, history and autosave after export or cancellation. Apply temporary layout changes to the main map only on explicit request.
+- Import TMC tables from CSV, TSV and XLSX, keep directed movements distinct, and restore scenarios and saved views. Batch exports must retain image order and restore project state on failure or cancellation.
 
 ## Important paths
 - App: `index.html`, `script.js`, `style.css`
 - Old-link redirect: `classic/index.html`
 - User guide (Thai): `docs/APP_GUIDE.md`
-- Browser tests: `tests/e2e/` (`run.mjs`, suites `01`–`05`, `fixtures/`)
+- Browser tests: `tests/e2e/` (`run.mjs`, `toolbar.mjs`, `fixtures/`). Suites 01–08 cover core mapping and basemaps, 09–15 cover survey data, GIS, reporting and routing, and 16–23 cover TMC, scenarios, mobile controls and export layouts.
 - Engineering workflow docs: `docs/development/`
 - v2 source and docs: branch `archive/v2-vite`
 
@@ -70,6 +74,7 @@ npm test
 | Syntax | `node --check script.js` | Yes |
 | Browser suites | `cd tests/e2e && npm test` | Yes |
 | Exported image review | open a paper-size PNG and check icons, labels, legend | For export changes |
+| Survey workflow | compare individual movements and totals after export and re-import, verify zero and blank handling | For traffic data changes |
 | CI | `.github/workflows/ci.yml` | Yes |
 | Diff hygiene | `git diff --check` | Yes |
 
@@ -79,7 +84,8 @@ npm test
 - GitHub Pages serves files with `Cache-Control: max-age=600`. Bump the `?v=` value on `style.css` and `script.js` in `index.html` in every PR that changes them, so returning visitors get matching files right after deploy.
 
 ## Current known limitations / risks
-- Depends on external CDNs, tile providers (OSM, Esri, OpenTopoMap, OSM France), OpenFreeMap, VersaTiles and Nominatim; tests also need network access.
+- Depends on external CDNs, tile providers (OSM, Esri, OpenTopoMap, OSM France), OpenFreeMap, VersaTiles, Nominatim and Valhalla. Tests need network access. Routing suites intercept Valhalla, so they do not prove service availability.
+- Local storage is scoped to the browser and origin. Embedded plans can exceed the quota. Download a project JSON for a portable backup.
 - Raster basemaps are upscaled in high-DPI exports; vector basemaps stay sharp.
 - Vector basemaps need WebGL.
 - Undo history is lost on reload.

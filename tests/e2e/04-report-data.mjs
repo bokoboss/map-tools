@@ -1,3 +1,4 @@
+import { clickTool, exportOriginalFrame } from './toolbar.mjs';
 import { chromium } from 'playwright';
 const OUT = process.env.OUT_DIR;
 const BASE = process.env.BASE_URL;
@@ -7,7 +8,7 @@ const pngSize = f => { const b = fs.readFileSync(f); return [b.readUInt32BE(16),
 const b = await chromium.launch(); const ctx = await b.newContext({ acceptDownloads: true, viewport: { width: 1280, height: 800 } });
 const p = await ctx.newPage(); const errs = [];
 p.on('pageerror', e => errs.push(e.message));
-const tool = async s => { await p.evaluate(() => document.getElementById('main-tool-panel').classList.remove('hidden')); await p.click(s); };
+const tool = selector => clickTool(p, selector);
 await p.goto(BASE); await p.waitForTimeout(900);
 
 // CSV import (Thai, own export format)
@@ -44,7 +45,7 @@ check('size info A4L 200', (await p.innerText('#export-size-info')) === '2339 ×
 await p.fill('#export-title', 'ตำแหน่งจุดสำรวจปริมาณจราจร บริเวณสยาม');
 const frame = await p.evaluate(() => { const r = document.getElementById('export-frame').getBoundingClientRect(); const c = map.containerPointToLatLng([r.left + r.width/2, r.top + r.height/2]); return { c, r: r.width / r.height }; });
 check('frame ratio A4', Math.abs(frame.r - 297/210) < 0.01);
-const [png] = await Promise.all([p.waitForEvent('download', { timeout: 60000 }), p.click('#export-run-btn')]);
+const [png] = await Promise.all([p.waitForEvent('download', { timeout: 60000 }), exportOriginalFrame(p)]);
 await png.saveAs(OUT + '/report-a4l.png');
 const [w, h] = pngSize(OUT + '/report-a4l.png');
 check('A4L 200dpi pixel size', w === 2339 && Math.abs(h - 1654) <= 1, `${w}x${h}`);
@@ -56,7 +57,7 @@ check('temporary title removed', await p.locator('.export-title-block').count() 
 // A3 portrait 150 dpi, no labels / legend, then Esc closes
 await tool('#export-image-btn'); await p.selectOption('#export-paper', 'a3p'); await p.selectOption('#export-dpi', '150');
 await p.uncheck('#export-legend'); await p.uncheck('#export-north');
-const [png2] = await Promise.all([p.waitForEvent('download', { timeout: 60000 }), p.click('#export-run-btn')]);
+const [png2] = await Promise.all([p.waitForEvent('download', { timeout: 60000 }), exportOriginalFrame(p)]);
 await png2.saveAs(OUT + '/report-a3p.png');
 const [w2, h2] = pngSize(OUT + '/report-a3p.png');
 check('A3P 150dpi pixel size', w2 === 1754 && Math.abs(h2 - 2480) <= 1, `${w2}x${h2}`);

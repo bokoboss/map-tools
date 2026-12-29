@@ -9,7 +9,10 @@ for (const [w, h] of [[1280, 800], [375, 812]]) {
   await p.goto(BASE); await p.waitForTimeout(1200);
   const tag = `@${w}`;
   check(`${tag} no horizontal overflow`, await p.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
-  check(`${tag} empty-state hint visible with actions`, await p.isVisible('#empty-hint') && await p.locator('#empty-hint button', { hasText: 'ปักหมุดเร็ว' }).isVisible());
+  const hint = p.locator('#empty-hint');
+  const hintTitle = p.locator('#empty-hint-title');
+  const hintActions = hint.locator('.empty-hint-actions');
+  check(`${tag} empty-state hint starts folded`, await hintTitle.isVisible() && !(await hintActions.isVisible()) && (await hint.boundingBox()).height <= 48);
   await p.screenshot({ path: `${OUT}/ux-${w}-empty.png` });
   await p.click('#toggle-tool-panel-btn'); await p.waitForTimeout(300);
   const small = await p.evaluate(() => [...document.querySelectorAll('#controls-container button, #main-tool-panel button, .leaflet-control-zoom a')]
@@ -17,12 +20,21 @@ for (const [w, h] of [[1280, 800], [375, 812]]) {
   check(`${tag} hit targets >= 44px`, small.length === 0, small.join(','));
   const unnamed = await p.evaluate(() => [...document.querySelectorAll('button')].filter(btn => btn.offsetParent !== null && !btn.textContent.trim() && !btn.getAttribute('aria-label')).map(b => b.id));
   check(`${tag} visible buttons have accessible names`, unnamed.length === 0, unnamed.join(','));
-  check(`${tag} tool buttons show text labels`, await p.locator('#main-tool-panel .tool-label').count() === 13);
+  check(`${tag} tool buttons show text labels`, await p.evaluate(() => {
+    const buttons = document.querySelectorAll('#main-tool-panel button, #quick-pin-btn, #add-pin-btn, #toggle-labels-btn, #toggle-legend-btn, #open-btn, #save-btn, #export-image-btn');
+    return buttons.length === 13 && [...buttons].every(b => b.textContent.trim());
+  }));
   check(`${tag} hint hidden while tools open`, !(await p.isVisible('#empty-hint')));
   await p.screenshot({ path: `${OUT}/ux-${w}-tools.png` });
   check(`${tag} no overflow with tools open`, await p.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
   await p.click('#toggle-tool-panel-btn');
-  // empty hint -> quick mode
+  // The folded tip retains the original shortcuts, including keyboard access.
+  await hintTitle.press('Enter');
+  check(`${tag} empty-state hint visible with actions`, await hint.isVisible() && await hint.getByRole('button', { name: 'ปักหมุดเร็ว' }).isVisible()
+    && await hint.getByRole('button', { name: 'นำเข้า CSV' }).isVisible() && await hint.getByRole('button', { name: 'เปิดโปรเจกต์' }).isVisible());
+  await p.keyboard.press('Escape');
+  check(`${tag} Esc folds shortcuts and returns focus`, !(await hintActions.isVisible()) && await hintTitle.evaluate(el => document.activeElement === el));
+  await hintTitle.click();
   await p.click('#empty-hint-quick'); await p.waitForTimeout(200);
   check(`${tag} hint starts quick mode and hides`, await p.isVisible('#quick-pin-bar') && !(await p.isVisible('#empty-hint')));
   await p.mouse.click(Math.round(w / 2), Math.round(h / 2)); await p.mouse.click(Math.round(w / 2) + 40, Math.round(h / 2) + 40);
@@ -31,11 +43,11 @@ for (const [w, h] of [[1280, 800], [375, 812]]) {
   await p.screenshot({ path: `${OUT}/ux-${w}-pins.png` });
   if (w === 1280) {
     // tooltip on keyboard focus
-    await p.focus('#toggle-layers-btn'); await p.keyboard.press('Shift+Tab'); await p.keyboard.press('Tab');
+    await p.click('#survey-tools-btn'); await p.focus('#toggle-layers-btn'); await p.keyboard.press('Shift+Tab'); await p.keyboard.press('Tab');
     const tip = await p.evaluate(() => getComputedStyle(document.activeElement, '::after').content);
     check('tooltip shows on keyboard focus', tip.includes('เปลี่ยนแผนที่พื้นหลัง'), tip);
     // delete-all: named, destructive verb, Cancel focused, focus restored, Esc cancels
-    await p.click('#toggle-tool-panel-btn'); await p.click('#delete-all-btn'); await p.waitForTimeout(100);
+    await p.click('#survey-close'); await p.click('#file-menu-btn'); await p.click('#delete-all-btn'); await p.waitForTimeout(100);
     const msg = await p.innerText('#delete-all-message');
     check('delete-all names what is removed', msg.includes('หมุด 2 จุด'), msg);
     check('delete-all destructive verb', (await p.innerText('#confirm-delete-all-btn')) === 'ลบทั้งหมด');

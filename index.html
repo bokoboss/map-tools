@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Web App เครื่องมือบนแผนที่</title>
+    <title>Map Tools · แผนที่จุดสำรวจ</title>
 
     <!-- LeafletJS CSS for map rendering -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
@@ -21,9 +21,10 @@
     <!-- Tailwind CSS for styling -->
     <script src="https://cdn.tailwindcss.com"></script>
 
-    <!-- Link to your custom CSS file -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/regular/style.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/fill/style.css">
     <!-- ?v= forces browsers to fetch new files after each release (GitHub Pages caches 10 minutes). Bump on every release. -->
-    <link rel="stylesheet" href="style.css?v=20261127-2">
+    <link rel="stylesheet" href="style.css?v=20261229-5">
 
 </head>
 <body class="overflow-hidden">
@@ -32,181 +33,471 @@
     <div id="map"></div>
 
     <!-- Report export: frame over the map + options panel (map stays pannable) -->
-    <div id="export-frame" class="hidden" aria-hidden="true"></div>
+    <div id="export-frame" class="hidden" aria-hidden="true" inert></div>
     <div id="export-panel" class="hidden" role="dialog" aria-labelledby="export-panel-title">
         <div class="export-panel-head">
-            <h3 id="export-panel-title">ส่งออกภาพ</h3>
-            <span class="export-hint">เลื่อน/ซูมแผนที่ให้พื้นที่อยู่ในกรอบ</span>
-        </div>
-        <div class="export-grid">
-            <label for="export-paper">ขนาด</label>
-            <select id="export-paper">
-                <option value="a4l">A4 แนวนอน</option>
-                <option value="a4p">A4 แนวตั้ง</option>
-                <option value="a3l">A3 แนวนอน</option>
-                <option value="a3p">A3 แนวตั้ง</option>
-                <option value="screen">ตามหน้าจอ (แบบเดิม)</option>
-            </select>
-            <label for="export-dpi">ความละเอียด</label>
-            <select id="export-dpi">
-                <option value="150">150 dpi (ไฟล์เล็ก)</option>
-                <option value="200" selected>200 dpi (แนะนำ)</option>
-                <option value="300">300 dpi (พิมพ์คมชัด)</option>
-            </select>
-            <label for="export-title">ชื่อแผนที่</label>
-            <input type="text" id="export-title" placeholder="ไม่บังคับ เช่น ตำแหน่งจุดสำรวจปริมาณจราจร">
-        </div>
-        <div class="export-checks">
-            <label><input type="checkbox" id="export-north" checked> ลูกศรทิศเหนือ</label>
-            <label><input type="checkbox" id="export-scale" checked> มาตราส่วน</label>
-            <label><input type="checkbox" id="export-legend" checked> คำอธิบายสัญลักษณ์</label>
-            <label><input type="checkbox" id="export-labels" checked> ป้ายชื่อหมุด</label>
-        </div>
-        <div class="export-actions">
-            <span id="export-size-info" class="export-size-info"></span>
-            <button id="export-cancel-btn" type="button" class="export-btn-secondary">ยกเลิก</button>
+            <div>
+                <h3 id="export-panel-title">ส่งออกภาพ</h3>
+                <span id="export-size-info" role="status"></span>
+            </div>
+            <div class="export-tools">
+                <button id="export-screen" type="button" aria-pressed="false" class="export-btn-secondary">
+                    <i class="ph ph-corners-out" aria-hidden="true"></i> เต็มจอ
+                </button>
+                <button id="save-frame" type="button" class="export-btn-secondary">จำกรอบ</button>
+                <button id="arrange-frame" title="จัดวงและป้ายให้อยู่ในภาพ ลดขนาดวงเมื่อพื้นที่ไม่พอ" type="button" class="export-btn-secondary">จัดอัตโนมัติ</button>
+            </div>
+            <button id="export-collapse" type="button" aria-expanded="true" aria-controls="export-settings" class="export-btn-secondary">ย่อแผง</button>
             <button id="export-run-btn" type="button" class="export-btn-primary">ส่งออก PNG</button>
+            <button id="export-cancel-btn" type="button" class="export-btn-secondary" aria-label="ปิดการส่งออก" title="ปิดการส่งออก">×</button>
+        </div>
+        <div id="export-settings">
+            <div id="export-layout">
+                <span>จัดวงและป้ายเฉพาะภาพนี้</span>
+                <button type="button" class="export-btn-secondary" id="apply-layout">ใช้กับแผนที่หลัก</button>
+            </div>
+            <div class="export-format">
+                <label for="export-paper">ขนาดภาพ
+                    <select id="export-paper">
+                        <option value="screen">เต็มหน้าจอ</option>
+                        <optgroup label="สัดส่วนภาพ">
+                            <option value="wide">16:9 · แนวนอน</option>
+                            <option value="classic">4:3 · แนวนอน</option>
+                            <option value="square">1:1 · จัตุรัส</option>
+                            <option value="portrait">3:4 · แนวตั้ง</option>
+                            <option value="tall">9:16 · แนวตั้ง</option>
+                            <option value="custom">กำหนดเอง</option>
+                        </optgroup>
+                        <optgroup label="กระดาษรายงาน">
+                            <option value="a4l" selected>A4 แนวนอน</option>
+                            <option value="a4p">A4 แนวตั้ง</option>
+                            <option value="a3l">A3 แนวนอน</option>
+                            <option value="a3p">A3 แนวตั้ง</option>
+                        </optgroup>
+                    </select>
+                </label>
+                <label for="export-dpi">ความละเอียด
+                    <select id="export-dpi">
+                        <option value="150">150 dpi (ไฟล์เล็ก)</option>
+                        <option value="200" selected>200 dpi (แนะนำ)</option>
+                        <option value="300">300 dpi (พิมพ์คมชัด)</option>
+                    </select>
+                </label>
+                <div id="export-pixels" hidden>
+                    <label>กว้าง (px)<input id="export-width" type="number" inputmode="numeric" min="1" max="8192" required value="1920" aria-describedby="export-error"></label>
+                    <label>สูง (px)<input id="export-height" type="number" inputmode="numeric" min="1" max="8192" required value="1080" aria-describedby="export-error"></label>
+                </div>
+                <label for="export-title">ชื่อแผนที่
+                    <input type="text" id="export-title" placeholder="ไม่บังคับ เช่น ตำแหน่งจุดสำรวจ">
+                </label>
+                <p id="export-screen-hint" hidden>ภาพเต็มจอครอบคลุมแผนที่ใต้แผงนี้ด้วย โดยซ่อนปุ่มและเมนูทั้งหมด</p>
+            </div>
+            <p id="export-error" role="alert"></p>
+            <div class="export-checks">
+                <label><input type="checkbox" id="export-north" checked> ลูกศรทิศเหนือ</label>
+                <label><input type="checkbox" id="export-scale" checked> มาตราส่วน</label>
+                <label><input type="checkbox" id="export-legend" checked> คำอธิบายสัญลักษณ์</label>
+                <label><input type="checkbox" id="export-labels" checked> ป้ายชื่อหมุด</label>
+            </div>
+            <details id="report-template">
+                <summary>แม่แบบรายงาน · โครงการ เลขรูป และโลโก้</summary>
+                <div class="export-grid">
+                    <label for="report-project">โครงการ</label>
+                    <input id="report-project" type="text" maxlength="140">
+                    <label for="report-figure">เลขรูป</label>
+                    <input id="report-figure" type="text" maxlength="28" placeholder="เช่น 3.2-1">
+                    <label for="report-logo">โลโก้</label>
+                    <input id="report-logo" type="file" accept="image/png,image/jpeg,image/webp">
+                </div>
+                <div class="report-buttons">
+                    <img id="report-preview" hidden alt="โลโก้รายงาน">
+                    <button id="report-remove" class="export-btn-secondary" hidden>ลบโลโก้</button>
+                    <button id="report-save" class="export-btn-primary">บันทึกแม่แบบในเครื่อง</button>
+                    <button id="report-clear" class="export-btn-secondary">ล้างแม่แบบ</button>
+                </div>
+                <p id="report-message" role="status"></p>
+            </details>
+        </div>
+    </div>
+    <aside id="basemap-warning" hidden>
+        <span role="status" id="basemap-message"></span>
+        <button id="basemap-alternative" class="export-btn-secondary"></button>
+        <button id="basemap-dismiss" aria-label="ปิดคำเตือนแผนที่">×</button>
+    </aside>
+    <dialog id="crop-warning" class="decision" aria-labelledby="crop-title">
+        <h3 id="crop-title">มีวงหรือป้ายชื่อไม่ครบในกรอบ</h3>
+        <p id="crop-context"></p>
+        <ul id="crop-items"></ul>
+        <form method="dialog">
+            <button value="fit" class="export-btn-primary" autofocus>จัดให้พอดี</button>
+            <button value="edit" class="export-btn-secondary">กลับไปแก้</button>
+            <button value="keep" class="export-btn-secondary">ส่งตามกรอบเดิม</button>
+        </form>
+    </dialog>
+    <dialog id="export-warning" aria-labelledby="export-warning-title">
+        <h3 id="export-warning-title">แผนที่พื้นหลังโหลดไม่ครบ</h3>
+        <p id="export-warning-message"></p>
+        <form method="dialog" class="report-buttons">
+            <button value="cancel" class="export-btn-primary" autofocus>กลับไปตรวจแผนที่</button>
+            <button value="continue" class="export-btn-secondary">ส่งออกต่อ</button>
+        </form>
+    </dialog>
+
+    <div id="save-warning" role="alert" hidden>
+        <span id="save-error"></span>
+        <button id="backup-btn">ดาวน์โหลดไฟล์สำรอง</button>
+    </div>
+    <dialog id="csv-duplicates" aria-labelledby="duplicate-title">
+        <h2 id="duplicate-title" class="font-semibold text-lg">พบรหัสจุดสำรวจซ้ำ</h2>
+        <p id="duplicate-summary"></p>
+        <p id="duplicate-codes"></p>
+        <p>ถ้าเลือกข้าม จะเก็บจุดเดิมและใช้แถวแรกของรหัสใหม่แต่ละรหัส</p>
+        <form method="dialog">
+            <button value="skip" class="bg-blue-600 text-white" autofocus>ข้ามแถวซ้ำ</button>
+            <button value="all">นำเข้าทั้งหมด</button>
+            <button value="cancel">ยกเลิก</button>
+        </form>
+    </dialog>
+    <section id="point-panel" aria-labelledby="point-title" hidden>
+        <header><h2 id="point-title">จุดสำรวจ</h2><span id="point-count" role="status"></span>
+            <button id="close-points" aria-label="ปิดตารางจุดสำรวจ">×</button>
+        </header>
+        <input id="point-query" type="search" aria-label="ค้นหารหัสหรือชื่อจุด" placeholder="ค้นหารหัสหรือชื่อจุด">
+        <select id="point-filter" aria-label="กรองประเภทจุด"><option value="">ทุกประเภท</option></select>
+        <div id="point-scroll">
+            <table aria-label="ตารางจุดสำรวจ">
+                <thead><tr><th>รหัส / ชื่อ</th><th>ประเภท</th></tr></thead>
+                <tbody id="point-rows"></tbody>
+            </table>
+            <p id="point-empty"></p>
+        </div>
+        <div class="point-actions">
+            <button id="fit-results">ดูจุดที่กรองบนแผนที่</button>
+            <button id="csv-results">ส่งออกผลค้นหา CSV</button>
+        </div>
+    </section>
+
+<div id="controls-container" role="group" aria-label="เครื่องมือแผนที่">
+  <header id="map-header">
+    <div id="finder" class="surface">
+      <button id="file-menu-btn" aria-expanded="false" aria-controls="file-menu" title="ไฟล์และวิธีใช้งาน" aria-label="Map Tools · ไฟล์และวิธีใช้งาน">
+        <i aria-hidden="true" class="ph-fill ph-map-trifold"></i>Map Tools<i aria-hidden="true" class="ph ph-caret-down"></i>
+      </button>
+      <div id="search-panel" role="search">
+        <button id="toggle-search-btn" aria-label="ค้นหาสถานที่หรือพิกัด"><i aria-hidden="true" class="ph ph-magnifying-glass"></i></button>
+        <input type="search" id="search-input" aria-label="ค้นหาสถานที่หรือพิกัด" autocomplete="off" enterkeyhint="search" placeholder="ค้นหาสถานที่หรือพิกัด">
+        <button id="perform-search-btn" aria-label="ค้นหา"><i aria-hidden="true" class="ph ph-arrow-right"></i></button>
+        <div id="search-results" role="status"></div>
+      </div>
+    </div>
+    <div id="header-actions">
+      <button id="undo-btn" class="surface" aria-keyshortcuts="Control+Z" aria-label="ย้อนกลับ" title="ย้อนกลับ (Ctrl+Z)"><i aria-hidden="true" class="ph ph-arrow-u-up-left"></i></button>
+      <button id="redo-btn" class="surface" aria-keyshortcuts="Control+Y" aria-label="ทำซ้ำ" title="ทำซ้ำ (Ctrl+Y)"><i aria-hidden="true" class="ph ph-arrow-u-up-right"></i></button>
+      <button id="export-image-btn" class="surface"><i aria-hidden="true" class="ph ph-upload-simple"></i>ส่งออก</button>
+    </div>
+  </header>
+  <section id="file-menu" class="surface hidden" aria-label="โปรเจกต์">
+    <h2>โปรเจกต์</h2>
+    <div class="file-pair">
+      <button id="open-btn"><i aria-hidden="true" class="ph ph-folder-open"></i>เปิดไฟล์</button>
+      <button id="save-btn"><i aria-hidden="true" class="ph ph-floppy-disk"></i>บันทึก</button>
+    </div>
+    <p id="save-status" role="status"></p>
+    <button id="add-pin-btn"><i aria-hidden="true" class="ph ph-map-pin-plus"></i>เพิ่มหมุดกลางแผนที่</button>
+    <button id="import-csv-btn"><i aria-hidden="true" class="ph ph-download-simple"></i>นำเข้า CSV</button>
+    <input type="file" id="import-csv-input" class="hidden" accept=".csv,text/csv">
+    <div class="file-pair">
+      <button id="export-csv-btn">ส่งออก CSV</button>
+      <button id="export-kml-btn">ส่งออก KML</button>
+    </div>
+    <button id="toggle-info-btn"><i aria-hidden="true" class="ph ph-question"></i>วิธีใช้งาน</button>
+    <button id="delete-all-btn"><i aria-hidden="true" class="ph ph-trash"></i>ลบข้อมูลทั้งหมด</button>
+    <p class="shortcut-caption">Ctrl+Z ย้อนกลับ · Ctrl+Y ทำซ้ำ</p>
+  </section>
+  <section id="main-tool-panel" class="surface hidden space-y-3" aria-label="เครื่องมือวาด">
+    <!-- เครื่องมือรูปทรง -->
+    <div>
+        <h3 class="text-sm font-semibold text-gray-600 mb-2">เครื่องมือรูปทรง</h3>
+        <div class="grid grid-cols-4 gap-2">
+             <button id="draw-polyline-btn" class="tool-btn">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="6" cy="18" r="1.5" stroke="none" fill="currentColor" /><circle cx="18" cy="6" r="1.5" stroke="none" fill="currentColor" /><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6" /></svg>
+             <span class="tool-label">วาดเส้น</span></button>
+             <button id="draw-polygon-btn" class="tool-btn">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M10.215 3.098a2.25 2.25 0 013.57 0l5.657 5.656a2.25 2.25 0 010 3.182l-5.657 5.657a2.25 2.25 0 01-3.182 0l-5.657-5.657a2.25 2.25 0 010-3.182L10.215 3.098z" /></svg>
+             <span class="tool-label">วาดหลายเหลี่ยม</span></button>
+             <button id="draw-circle-btn" class="tool-btn">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9" /></svg>
+             <span class="tool-label">วาดวงกลม</span></button>
+             <button id="draw-rectangle-btn" class="tool-btn">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 4h6a2 2 0 012 2v12a2 2 0 01-2 2H9a2 2 0 01-2-2V6a2 2 0 012-2z" /></svg>
+             <span class="tool-label">วาดสี่เหลี่ยม</span></button>
         </div>
     </div>
 
-    <!-- Container for all top-right controls -->
-    <div id="controls-container" class="absolute top-4 right-4 z-[1000] flex flex-col items-end space-y-2">
-        <!-- Search Control Wrapper -->
-        <div class="relative">
-            <button id="toggle-search-btn" class="custom-leaflet-control" aria-label="ค้นหาสถานที่" data-tip="ค้นหาสถานที่">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-gray-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
-            </button>
-            <div id="search-panel" class="absolute top-full right-0 mt-2 md:top-0 md:right-full md:mt-0 md:mr-2 z-[1000] bg-white bg-opacity-95 p-4 rounded-xl ui-raised flex-col space-y-2 border border-gray-200 transition-opacity duration-300 hidden w-64">
-                <label for="search-input" class="text-md font-semibold text-gray-800 text-center pb-2 border-b block">ค้นหาสถานที่</label>
-                <div class="flex space-x-2">
-                    <input type="text" id="search-input" class="w-full p-2 text-sm border border-gray-300 rounded-lg" placeholder="เช่น สยามพารากอน หรือ 13.7466, 100.5393">
-                    <button id="perform-search-btn" class="bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2 px-4 rounded-lg text-sm">ค้นหา</button>
-                </div>
-                <div id="search-results" class="text-sm text-gray-600 mt-2"></div>
-            </div>
-        </div>
-        <!-- Layer Control Wrapper -->
-        <div class="relative">
-            <button id="toggle-layers-btn" class="custom-leaflet-control" aria-label="เปลี่ยนแผนที่พื้นหลัง" data-tip="เปลี่ยนแผนที่พื้นหลัง">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-gray-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" /></svg>
-            </button>
-            <div id="layer-panel" class="absolute top-full right-0 mt-2 md:top-0 md:right-full md:mt-0 md:mr-2 z-[1000] bg-white bg-opacity-95 p-4 rounded-xl ui-raised flex-col border border-gray-200 transition-opacity duration-300 hidden basemap-panel">
-                <h3 class="text-md font-semibold text-gray-800 pb-2 border-b">แผนที่พื้นหลัง</h3>
-                <div id="layer-options" role="group" aria-label="แผนที่พื้นหลัง"></div>
-            </div>
-        </div>
-        <!-- Main Tool Panel Wrapper -->
-        <div class="relative">
-            <button id="toggle-tool-panel-btn" class="custom-leaflet-control" aria-label="เปิดเครื่องมือ" data-tip="เปิดเครื่องมือ">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-gray-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" /><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /></svg>
-            </button>
-            <div id="main-tool-panel" class="absolute top-full right-0 mt-2 md:top-0 md:right-full md:mt-0 md:mr-2 z-[1000] bg-white bg-opacity-95 p-4 rounded-xl ui-raised flex-col space-y-4 border border-gray-200 transition-opacity duration-300 hidden w-72 max-h-[calc(100vh-50px)] overflow-y-auto">
-                
-                <!-- เครื่องมือรูปทรง -->
-                <div>
-                    <h3 class="text-sm font-semibold text-gray-600 mb-2">เครื่องมือรูปทรง</h3>
-                    <div class="grid grid-cols-4 gap-2">
-                         <button id="draw-polyline-btn" class="tool-btn">
-                            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="6" cy="18" r="1.5" stroke="none" fill="currentColor" /><circle cx="18" cy="6" r="1.5" stroke="none" fill="currentColor" /><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6" /></svg>
-                         <span class="tool-label">วาดเส้น</span></button>
-                         <button id="draw-polygon-btn" class="tool-btn">
-                            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M10.215 3.098a2.25 2.25 0 013.57 0l5.657 5.656a2.25 2.25 0 010 3.182l-5.657 5.657a2.25 2.25 0 01-3.182 0l-5.657-5.657a2.25 2.25 0 010-3.182L10.215 3.098z" /></svg>
-                         <span class="tool-label">วาดหลายเหลี่ยม</span></button>
-                         <button id="draw-circle-btn" class="tool-btn">
-                            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9" /></svg>
-                         <span class="tool-label">วาดวงกลม</span></button>
-                         <button id="draw-rectangle-btn" class="tool-btn">
-                            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 4h6a2 2 0 012 2v12a2 2 0 01-2 2H9a2 2 0 01-2-2V6a2 2 0 012-2z" /></svg>
-                         <span class="tool-label">วาดสี่เหลี่ยม</span></button>
-                    </div>
-                </div>
+    <hr>
 
-                <hr>
-
-                <!-- เครื่องมือ Annotation -->
-                <div>
-                    <h3 class="text-sm font-semibold text-gray-600 mb-2">ลูกศรและข้อความ</h3>
-                    <div class="grid grid-cols-3 gap-2">
-                         <button id="draw-arrow-btn" class="tool-btn">
-                             <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M13 7l5 5m0 0l-5 5m5-5H6" /></svg>
-                         <span class="tool-label">วาดลูกศร</span></button>
-                         <button id="add-text-btn" class="tool-btn">
-                            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M4 7v10M9 7v10M6.5 7h-5m5 10h-5M14 7h5l3 5-3 5h-5" /></svg>
-                         <span class="tool-label">เพิ่มข้อความ</span></button>
-                    </div>
-                </div>
-
-                <hr>
-
-                <!-- เครื่องมือหมุด -->
-                <div>
-                    <h3 class="text-sm font-semibold text-gray-600 mb-2">เครื่องมือหมุด</h3>
-                    <div class="grid grid-cols-4 gap-2">
-                        <button id="quick-pin-btn" class="tool-btn">
-                            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
-                        <span class="tool-label">ปักหมุดเร็ว</span></button>
-                        <button id="add-pin-btn" class="tool-btn">
-                            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" /><path stroke-linecap="round" stroke-linejoin="round" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" /></svg>
-                        <span class="tool-label">เพิ่มหมุด</span></button>
-                        <button id="toggle-labels-btn" class="tool-btn">
-                            <svg id="toggle-labels-icon" xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                                <path stroke-linecap="round" stroke-linejoin="round" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
-                            </svg>
-                        <span class="tool-label">ป้ายชื่อ</span></button>
-                        <button id="toggle-legend-btn" class="tool-btn">
-                            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h2m4 0h10M4 12h2m4 0h10M4 18h2m4 0h10" /></svg>
-                        <span class="tool-label">สัญลักษณ์</span></button>
-                    </div>
-                </div>
-
-                <hr>
-
-                <!-- เครื่องมือจัดการโปรเจกต์ -->
-                <div>
-                    <h3 class="text-sm font-semibold text-gray-600 mb-2">เครื่องมือจัดการโปรเจกต์</h3>
-                    <div class="grid grid-cols-3 gap-2">
-                        <button id="open-btn" class="tool-btn">
-                            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M5 19a2 2 0 01-2-2V7a2 2 0 012-2h4l2 2h4a2 2 0 012 2v1M5 19h14a2 2 0 002-2v-5a2 2 0 00-2-2H9a2 2 0 00-2 2v5a2 2 0 01-2 2z" /></svg>
-                        <span class="tool-label">เปิดไฟล์</span></button>
-                        <button id="save-btn" class="tool-btn">
-                            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-green-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M8 7H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-3m-1 4l-3 3m0 0l-3-3m3 3V4" /></svg>
-                        <span class="tool-label">บันทึก</span></button>
-                        <button id="export-image-btn" class="tool-btn">
-                            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-purple-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>
-                        <span class="tool-label">ส่งออกภาพ</span></button>
-                    </div>
-                    <p class="text-xs text-gray-500 mt-3 mb-1">ข้อมูลจุด</p>
-                    <div class="grid grid-cols-3 gap-2">
-                        <button id="import-csv-btn" class="p-2 bg-gray-100 hover:bg-gray-200 rounded-lg text-xs text-gray-700">นำเข้า CSV</button>
-                        <button id="export-csv-btn" class="p-2 bg-gray-100 hover:bg-gray-200 rounded-lg text-xs text-gray-700">ส่งออก CSV</button>
-                        <button id="export-kml-btn" class="p-2 bg-gray-100 hover:bg-gray-200 rounded-lg text-xs text-gray-700">ส่งออก KML</button>
-                    </div>
-                    <input type="file" id="import-csv-input" class="hidden" accept=".csv,text/csv">
-                    <div class="grid grid-cols-2 gap-2 mt-2">
-                        <button id="undo-btn" class="flex items-center justify-center gap-1 p-2 bg-gray-100 hover:bg-gray-200 rounded-lg text-xs text-gray-700 disabled:opacity-40 disabled:cursor-not-allowed" aria-keyshortcuts="Control+Z">
-                            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 15L3 9m0 0l6-6M3 9h12a6 6 0 010 12h-3" /></svg>ย้อนกลับ
-                        </button>
-                        <button id="redo-btn" class="flex items-center justify-center gap-1 p-2 bg-gray-100 hover:bg-gray-200 rounded-lg text-xs text-gray-700 disabled:opacity-40 disabled:cursor-not-allowed" aria-keyshortcuts="Control+Y">ทำซ้ำ
-                            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M15 15l6-6m0 0l-6-6m6 6H9a6 6 0 000 12h3" /></svg>
-                        </button>
-                    </div>
-                    <p class="shortcut-caption">คีย์ลัด <kbd class="kbd-hint">Ctrl+Z</kbd> ย้อนกลับ · <kbd class="kbd-hint">Ctrl+Y</kbd> ทำซ้ำ</p>
-                    <div class="mt-4">
-                        <button id="delete-all-btn" class="w-full bg-red-600 hover:bg-red-700 text-white font-semibold py-2 px-4 rounded-lg shadow-sm transition duration-300 text-sm">ลบข้อมูลทั้งหมด</button>
-                    </div>
-                </div>
-
-            </div>
-        </div>
-        <!-- Info/Help Button Wrapper -->
-        <div class="relative">
-            <button id="toggle-info-btn" class="custom-leaflet-control" aria-label="เปิดวิธีใช้งาน" data-tip="เปิดวิธีใช้งาน">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-gray-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-            </button>
+    <!-- เครื่องมือ Annotation -->
+    <div>
+        <h3 class="text-sm font-semibold text-gray-600 mb-2">ลูกศรและข้อความ</h3>
+        <div class="grid grid-cols-3 gap-2">
+             <button id="draw-arrow-btn" class="tool-btn">
+                 <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M13 7l5 5m0 0l-5 5m5-5H6" /></svg>
+             <span class="tool-label">วาดลูกศร</span></button>
+             <button id="add-text-btn" class="tool-btn">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M4 7v10M9 7v10M6.5 7h-5m5 10h-5M14 7h5l3 5-3 5h-5" /></svg>
+             <span class="tool-label">เพิ่มข้อความ</span></button>
         </div>
     </div>
+
+  </section>
+  <div id="drawing-status" class="surface" hidden>
+    <span id="drawing-help" role="status"></span>
+    <button id="finish-drawing" hidden>เสร็จ</button>
+    <button id="cancel-drawing">ยกเลิก</button>
+  </div>
+  <nav id="map-dock" class="surface" aria-label="เครื่องมือหลัก">
+    <button id="toggle-points" aria-controls="point-panel" aria-expanded="false"><i aria-hidden="true" class="ph ph-map-pin"></i>จุดสำรวจ</button>
+    <button id="toggle-tool-panel-btn" aria-controls="main-tool-panel" aria-expanded="false"><i aria-hidden="true" class="ph ph-bezier-curve"></i>วาด</button>
+    <button id="quick-pin-btn" aria-pressed="false"><i aria-hidden="true" class="ph ph-plus"></i>ปักหมุด</button>
+    <button id="survey-tools-btn" aria-expanded="false" aria-controls="survey-tools" title="ชั้นข้อมูล วิเคราะห์ เส้นทาง และ TMC"><i aria-hidden="true" class="ph ph-stack"></i>งานสำรวจ</button>
+  </nav>
+</div>
+<section id="station-sheet" aria-label="หมุดที่เลือก" hidden></section>
+<aside id="survey-tools" class="survey-tools" aria-label="งานสำรวจ" hidden>
+        <header><h2>งานสำรวจ</h2><button id="survey-close" aria-label="ปิดงานสำรวจ">×</button></header>
+        <nav aria-label="เครื่องมืองานสำรวจ">
+            <button id="tab-display" aria-controls="survey-display">ชั้นข้อมูล</button>
+            <button id="tab-tmc" aria-controls="survey-tmc">TMC</button>
+            <button id="tab-flow" aria-controls="survey-flow">ปริมาณรถ</button>
+            <button id="tab-routing" aria-controls="survey-routing">เส้นทาง</button>
+            <button id="tab-analysis" aria-controls="survey-analysis">วิเคราะห์</button>
+            <button id="survey-more" aria-expanded="false" aria-controls="survey-secondary">เพิ่มเติม <span aria-hidden="true">▾</span></button>
+            <div id="survey-secondary" hidden>
+                <button id="tab-gis" aria-controls="survey-gis">ไฟล์ GIS</button>
+                <button id="tab-cases" aria-controls="survey-cases">สถานการณ์</button>
+                <button id="tab-views" aria-controls="survey-views">มุมมอง</button>
+                <button id="tab-plan" aria-controls="survey-plan">ผังซ้อน</button>
+            </div>
+        </nav>
+        <section id="survey-cases" hidden>
+            <h3>สถานการณ์จราจร</h3>
+            <label>กำลังแก้ไข<select id="case-select"></select></label>
+            <p>แต่ละชุดมีแผนภาพ TMC การตรวจสมดุล และตารางปริมาณรถของตัวเอง ใช้หมุด รูปวาด ผังซ้อน และมุมมองร่วมกัน</p>
+            <label>ชื่อชุดใหม่หรือชื่อที่จะแก้ไข<input id="case-name" maxlength="60" list="case-presets" placeholder="เช่น ปีเปิดโครงการ"></label>
+            <datalist id="case-presets">
+                <option value="ปัจจุบัน"></option><option value="อนาคต"></option><option value="ไม่มีโครงการ"></option>
+                <option value="มีโครงการ"></option><option value="ช่วงก่อสร้าง"></option>
+            </datalist>
+            <div class="work-actions">
+                <button class="primary" id="case-copy">ทำสำเนา</button><button id="case-new">สร้างชุดว่าง</button>
+                <button id="case-rename">เปลี่ยนชื่อ</button><button class="danger" id="case-delete">ลบชุดนี้</button>
+            </div>
+            <p role="alert" id="case-error"></p>
+        </section>
+        <section id="survey-views" hidden>
+            <h3>มุมมองที่บันทึก</h3>
+            <p>เก็บตำแหน่ง ซูม พื้นหลัง ชั้นข้อมูล และตำแหน่งวงกับป้าย หากต้องการกำหนดขนาดกระดาษ ให้เลือก “จำกรอบ” ในหน้าส่งออกภาพ</p>
+            <div class="work-actions">
+                <button id="view-add" class="primary">จำหน้าจอ</button>
+                <button id="view-frame">จัดกรอบกระดาษ</button>
+                <button id="arrange-map">จัดวงและป้ายอัตโนมัติ</button>
+            </div>
+            <div id="view-list"></div>
+            <details class="work-box" open>
+                <summary>ส่งออก PNG เป็นชุด</summary>
+                <p>ติ๊กมุมมองด้านบนและสถานการณ์ด้านล่าง เลขรูปแสดงบนหน้ากระดาษและในชื่อไฟล์ ถ้าเปิดปริมาณรถตามถนน ให้เลือกช่วงเวลาที่ตรงกับตาราง</p>
+                <div id="batch-cases"></div>
+                <div class="work-actions">
+                    <label class="survey-line"><input type="checkbox" id="batch-am" checked> เช้า</label>
+                    <label class="survey-line"><input type="checkbox" id="batch-pm" checked> เย็น</label>
+                    <label class="survey-line"><input type="checkbox" id="batch-both"> เช้า (เย็น)</label>
+                </div>
+                <label>เลขรูปเริ่มต้น<input type="number" id="batch-start" value="1" min="1" max="99999"></label>
+                <button class="primary" id="batch-run">ส่งออก ZIP</button>
+                <p id="batch-error" role="alert"></p>
+            </details>
+        </section>
+        <section id="survey-plan" hidden>
+            <h3>วางผังทับแผนที่</h3>
+            <label>ไฟล์ PNG, JPEG หรือ WebP ไม่เกิน 5 MB<input type="file" id="plan-file" accept="image/png,image/jpeg,image/webp"></label>
+            <p id="plan-error" role="alert"></p>
+            <div id="plan-settings" hidden>
+                <p id="plan-name"></p>
+                <label>ความทึบ <output id="plan-opacity-value"></output><input type="range" min="0" max="100" id="plan-opacity"></label>
+                <label>หมุนตามเข็ม <output id="plan-angle-value"></output><input type="range" min="-180" max="180" id="plan-angle"></label>
+                <label>มุมซ้ายบนก่อนหมุน (lat, lng)<input id="plan-nw"></label>
+                <label>มุมขวาล่างก่อนหมุน (lat, lng)<input id="plan-se"></label>
+                <div class="work-actions">
+                    <button id="plan-apply" class="primary">ใช้พิกัด</button><button id="plan-drag">ลากจัดตำแหน่ง</button>
+                    <button id="plan-fit">ดูทั้งผัง</button><button id="plan-remove" class="danger">ลบผัง</button>
+                </div>
+            </div>
+        </section>
+        <section id="survey-display">
+    <p>เลือกสิ่งที่แสดงบนแผนที่และในภาพ PNG การซ่อนชั้นข้อมูลจะเก็บข้อมูลไว้ในโปรเจกต์</p>
+    <div class="visibility-tools">
+      <button id="toggle-layers-btn" aria-controls="layer-panel" data-tip="เปลี่ยนแผนที่พื้นหลัง" aria-expanded="false"><i aria-hidden="true" class="ph ph-map-trifold"></i>แผนที่พื้นหลัง</button>
+      <button id="toggle-labels-btn" class="tool-btn">
+          <svg id="toggle-labels-icon" xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
+          </svg>
+      <span class="tool-label">ป้ายชื่อ</span></button>
+      <button id="toggle-legend-btn" class="tool-btn">
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h2m4 0h10M4 12h2m4 0h10M4 18h2m4 0h10" /></svg>
+      <span class="tool-label">สัญลักษณ์</span></button>
+    </div>
+    <div id="layer-panel" class="hidden basemap-panel"><div id="layer-options" role="group" aria-label="แผนที่พื้นหลัง"></div></div>
+            <div class="survey-line"><h3>ชั้นข้อมูลที่แสดง</h3><button id="show-all-layers">แสดงทั้งหมด</button></div>
+            <div id="survey-layers"></div>
+            <label class="survey-line"><input type="checkbox" id="lock-pins"> ล็อกการลากหมุดทุกประเภท</label>
+            <label class="survey-line"><input type="checkbox" id="move-labels"> ลากป้ายชื่อแยกจากหมุด</label>
+            <button id="reset-labels">คืนตำแหน่งป้ายชื่อทั้งหมด</button>
+        </section>
+        <section id="survey-analysis" hidden>
+            <div id="analysis-body">
+                <h3>ตรวจจุดสำรวจ</h3>
+                <div class="analysis-line">
+                    <label for="qa-distance">ระยะที่ให้เตือน (ม.)</label>
+                    <input id="qa-distance" type="number" value="20" min="0" max="10000" step="any">
+                    <button id="qa-check" type="button">ตรวจอีกครั้ง</button>
+                </div>
+                <p id="qa-summary" role="status"></p>
+                <div id="qa-results" class="analysis-results"></div>
+                <h3>นับจุดในพื้นที่ที่วาด</h3>
+                <div id="area-counts" class="analysis-results"></div>
+                <h3>แปลงพิกัด WGS84</h3>
+                <label for="coord-mode">พิกัดต้นทาง</label>
+                <select id="coord-mode">
+                    <option value="ll">ละติจูด, ลองจิจูด → UTM อัตโนมัติ</option>
+                    <option value="47">UTM 47N → ละติจูด, ลองจิจูด</option>
+                    <option value="48">UTM 48N → ละติจูด, ลองจิจูด</option>
+                </select>
+                <label for="coord-input" id="coord-label">ละติจูด, ลองจิจูด</label>
+                <input id="coord-input" placeholder="13.7563, 100.5018" autocomplete="off">
+                <div class="analysis-line">
+                    <button id="coord-convert" class="primary" type="button">แปลงพิกัด</button>
+                    <button id="coord-center" type="button">ใช้กลางแผนที่</button>
+                </div>
+                <output id="coord-output" aria-live="polite"></output>
+                <button id="coord-show" type="button" hidden>ซูมไปยังพิกัด</button>
+            </div>
+        </section>
+        <section id="survey-routing" hidden>
+            <div class="routing-actions">
+                <button id="route-line" aria-pressed="true">ระยะตามถนน</button>
+                <button id="route-area" aria-pressed="false">พื้นที่ตามเวลา</button>
+            </div>
+            <label>วิธีเดินทาง
+                <select id="route-mode">
+                    <option value="auto">รถยนต์</option>
+                    <option value="pedestrian">เดิน</option>
+                    <option value="bicycle">จักรยาน</option>
+                </select>
+            </label>
+            <p>คลิกบนแผนที่ตามลำดับ หรือกรอกละติจูด ลองจิจูด แล้วกดเพิ่ม</p>
+            <div class="routing-actions">
+                <input id="route-coord" placeholder="13.7466, 100.5293" aria-label="พิกัดจุดเดินทาง">
+                <button id="route-add">เพิ่ม</button>
+            </div>
+            <select id="route-pin" aria-label="เลือกหมุดจากโปรเจกต์"></select>
+            <ol id="route-stops"></ol>
+            <label id="route-times-label" hidden>Isochrone · เวลาเดินทางออกจากจุดเริ่มต้น (นาที)
+                <input id="route-times" value="5, 10, 15" placeholder="5, 10, 15">
+            </label>
+            <div class="routing-actions">
+                <button class="primary" id="route-run">คำนวณเส้นทาง</button>
+                <button id="route-reverse">กลับทิศ</button>
+                <button id="route-reset">ล้าง</button>
+            </div>
+            <p id="route-status" role="status"></p>
+            <button class="primary" id="route-save" hidden>เพิ่มผลลงแผนที่</button>
+            <p class="route-note">เมื่อกดคำนวณ แอปจะส่งพิกัดและตัวเลือกการเดินทางไปยัง Valhalla ของ FOSSGIS เวลาที่ได้เป็นค่าประมาณจากโครงข่าย OSM โดยไม่รวมสภาพจราจรสด</p>
+        </section>
+        <section id="survey-tmc" hidden>
+            <button class="primary" id="tmc-add">+ เพิ่มทางแยกหรือช่วงถนน</button>
+            <div id="tmc-layout" hidden>
+                <button id="tmc-fit">ดูทุกวง</button>
+                <button id="tmc-pack">จัดให้พอดี</button>
+                <button id="tmc-size-all">ปรับทุกวง</button>
+            </div>
+            <p id="tmc-help">เลือกจุดบนแผนที่หรือหมุดสำรวจ จากนั้นเลือกรูปถนนและกรอกปริมาณรถ</p>
+            <p class="case-caption"></p>
+            <div id="tmc-list"></div>
+            <details class="work-box">
+                <summary>ตาราง Excel และ CSV</summary>
+                <p>หนึ่งแถวต่อคู่ขาเข้า–ออก ใช้ ID เลขวง กดส่งออกเพื่อรับแม่แบบ ช่องว่างในคอลัมน์ปริมาณจะล้างค่านั้น</p>
+                <div class="work-actions">
+                    <button id="tmc-xlsx">ส่งออก Excel</button><button id="tmc-csv">ส่งออก CSV</button>
+                </div>
+                <label>เลือกไฟล์ .xlsx, .csv หรือ .tsv<input id="tmc-file" type="file" accept=".xlsx,.csv,.tsv"></label>
+                <label>หรือวางจาก Excel พร้อมหัวตาราง<textarea id="tmc-source" rows="4" placeholder="id,name,lat,lng,from,to,am,pm&#10;1,แยก ก,13.75,100.5,N,S,120,150"></textarea></label>
+                <button id="tmc-import" class="primary">นำเข้าตาราง</button>
+                <p id="tmc-feedback" role="status"></p>
+            </details>
+            <details class="work-box">
+                <summary>ตรวจสมดุลระหว่างทางแยก</summary>
+                <p>เลือกขาออกจากแยกแรกและขาเข้าที่แยกถัดไปบนถนนเดียวกัน ใช้ปริมาณฐาน รวมกลับรถ ตรวจเช้าและเย็นแยกกัน</p>
+                <label>ขาออก<select id="balance-out"></select></label>
+                <label>ขาเข้า<select id="balance-in"></select></label>
+                <label>เตือนเมื่อส่วนต่างเกิน (คัน/ชม.)<input id="balance-limit" type="number" min="0" step="1" value="0"></label>
+                <button id="balance-add">เพิ่มคู่ตรวจ</button>
+                <p role="alert" id="balance-error"></p>
+                <div id="balance-results"></div>
+            </details>
+            <details id="tmc-colors" class="work-box">
+                <summary>สีรถเข้า–ออก</summary>
+                <p>ใช้คู่สีเดียวกันทั้งโปรเจกต์สำหรับตัวเลข +เข้า และ +ออก ของรถโครงการและรถก่อสร้าง ลูกศรบอกทิศทางคงสีดำ</p>
+                <div class="tmc-options">
+                    <label>รถเข้า (+เข้า)<input id="tmc-in-color" type="color" value="#1554bb"></label>
+                    <label>รถออก (+ออก)<input id="tmc-out-color" type="color" value="#bf2532"></label>
+                </div>
+                <div class="survey-line">
+                    <span id="tmc-color-sample">1,360 <b>+25</b> <b>+12</b></span>
+                    <button type="button" id="tmc-colors-reset">คืนค่าเริ่มต้น</button>
+                </div>
+            </details>
+        </section>
+        <section id="survey-flow" hidden>
+            <h3>ปริมาณรถระหว่างจุดสำรวจ</h3>
+            <p class="case-caption"></p>
+            <p>ลูกศรชี้จากต้นทางไปปลายทาง ความหนาแสดงจำนวนรถต่อชั่วโมง</p>
+            <label>ข้อมูล CSV หรือวางตารางจาก Excel
+                <textarea id="flow-source" rows="3" spellcheck="false" placeholder="from,to,period,volume&#10;TMC-01,MB-01,AM,850&#10;MB-01,TMC-01,PM,620"></textarea>
+            </label>
+            <input id="flow-file" aria-label="อ่านไฟล์ปริมาณรถ CSV" type="file" accept=".csv">
+            <label>รูปแบบ<select id="flow-mode">
+                <option value="roads">ลูกศรตามถนน (รถยนต์)</option>
+                <option value="lines">ลูกศรเส้นตรง</option>
+                <option value="circles">วงกลมตามปริมาณรถขาเข้า</option>
+                <option value="off">ซ่อนปริมาณรถ</option>
+            </select></label>
+            <p class="route-note">โหมดตามถนนส่งพิกัดให้ Valhalla หาเส้นทางรถยนต์เมื่อใช้ตาราง เลือกโหมดนี้ หรือเปลี่ยนช่วงเวลา คำนวณเฉพาะคู่ที่ยังขาด ครั้งละไม่เกิน 10 ทิศทาง</p>
+            <button class="primary" id="flow-apply">ใช้ตารางนี้แทนชุดเดิม</button>
+            <p id="flow-error" role="alert"></p>
+            <label>ช่วงเวลา<select id="flow-period"></select></label>
+            <p id="flow-summary" role="status"></p>
+            <p id="flow-route-status" role="status"></p>
+            <button id="flow-route" class="primary" hidden>คำนวณเส้นทางที่ขาด</button>
+            <button id="flow-fit" hidden>ซูมดูเส้นทางทั้งหมด</button>
+            <button id="flow-clear">ล้างข้อมูลปริมาณรถ</button>
+        </section>
+        <section id="survey-gis" hidden>
+            <h3>ข้อมูล GIS</h3>
+            <p>GeoJSON พิกัด WGS84 เรียงลองจิจูดก่อนละติจูด นำเข้าเพิ่มในแผนที่ปัจจุบัน หรือส่งออกทั้งโครงการ</p>
+            <div class="gis-actions">
+                <button id="gis-import-btn" type="button" class="primary">นำเข้า GeoJSON</button>
+                <button id="gis-export-btn" type="button">ส่งออก GeoJSON</button>
+            </div>
+            <input id="gis-input" type="file" hidden accept=".json,.geojson" aria-label="เลือกไฟล์ GeoJSON">
+            <p id="gis-status" role="status"></p>
+            <h3>เปรียบเทียบจุดสำรวจ</h3>
+            <p>เลือกโปรเจกต์เดิมมาเทียบกับแผนที่ปัจจุบันด้วยรหัสจุด นับว่าเปลี่ยนตำแหน่งเมื่อย้ายตั้งแต่ 1 เมตร</p>
+            <button id="gis-compare-btn" type="button">เลือกโปรเจกต์เดิม (.json)</button>
+            <input id="gis-baseline" type="file" hidden accept=".json" aria-label="เลือกโปรเจกต์เดิม">
+            <p id="gis-summary" role="status"></p>
+            <div id="gis-changes"></div>
+        </section>
+    </aside>
 
     <!-- Modal for creating/editing pin -->
     <div id="pin-modal" class="hidden inspector">
@@ -392,8 +683,8 @@
                     <ul class="list-disc list-inside space-y-1">
                         <li><b>เลื่อนแผนที่:</b> คลิกซ้ายค้างแล้วลากเพื่อเลื่อนไปยังพื้นที่ที่ต้องการ</li>
                         <li><b>ซูมเข้า/ออก:</b> ใช้ Scroll Wheel ของเมาส์ หรือใช้ปุ่ม <code>+</code> / <code>-</code> ที่มุมขวาล่าง</li>
-                        <li><b>เปลี่ยนรูปแบบแผนที่:</b> คลิกไอคอนรูปชั้น (Layers) ที่มุมขวาบนเพื่อเลือกรูปแบบแผนที่</li>
-                        <li><b>ค้นหาสถานที่:</b> คลิกไอคอนรูปแว่นขยาย, พิมพ์ชื่อสถานที่, แล้วกด "ค้นหา"</li>
+                        <li><b>เปลี่ยนรูปแบบแผนที่:</b> กด งานสำรวจ → ชั้นข้อมูล → แผนที่พื้นหลัง</li>
+                        <li><b>ค้นหาสถานที่:</b> พิมพ์สถานที่หรือพิกัดในช่องค้นหา แล้วกด Enter หรือลูกศร</li>
                     </ul>
                 </div>
 
@@ -417,19 +708,19 @@
 
                 <div>
                     <h4 class="text-lg font-semibold text-gray-800 mb-2">🛠️ 3. การใช้เครื่องมือ (Tool Panel)</h4>
-                    <p>คลิกไอคอนรูปเฟือง (⚙️) เพื่อเปิดแผงเครื่องมือ ซึ่งแบ่งเป็นหมวดหมู่ต่างๆ ดังนี้:</p>
+                    <p>ใช้แถบด้านล่างสำหรับวาดและปักหมุด กด Map Tools เพื่อเปิดหรือบันทึกไฟล์ นำเข้า CSV หรือส่งออก CSV และ KML กด ส่งออก ที่มุมขวาบนเพื่อบันทึกภาพ PNG</p>
                     <ul class="list-disc list-inside space-y-1 mt-1">
                         <li><b>เครื่องมือรูปทรง:</b> วาดเส้น, รูปหลายเหลี่ยม, วงกลม, สี่เหลี่ยม</li>
                         <li><b>เครื่องมือ Annotation:</b> วาดลูกศร, เพิ่มข้อความ</li>
-                        <li><b>เครื่องมือหมุด:</b> เพิ่มหมุด, แสดง/ซ่อนข้อความหมุด</li>
-                        <li><b>เครื่องมือจัดการโปรเจกต์:</b> เปิด/บันทึกไฟล์, ส่งออกเป็นรูปภาพ, ลบข้อมูลทั้งหมด</li>
+                        <li><b>เครื่องมือหมุด:</b> กด ปักหมุด เพื่อเลือกประเภทแล้วแตะแผนที่ วางได้หลายจุดจนกด หยุดปักหมุด</li>
+                        <li><b>งานสำรวจ:</b> เลือกชั้นข้อมูล แผนที่พื้นหลัง ป้ายชื่อ และสัญลักษณ์ หรือใช้เครื่องมือวิเคราะห์ เส้นทาง และ TMC</li>
                     </ul>
                 </div>
 
                 <div>
                     <h4 class="text-lg font-semibold text-gray-800 mb-2">✨ 4. การจัดการวัตถุ</h4>
                     <ul class="list-disc list-inside space-y-1">
-                        <li><b>แก้ไขหมุด/ข้อความ:</b> ดับเบิ้ลคลิกที่หมุดหรือข้อความเพื่อเปิดหน้าต่างแก้ไข</li>
+                        <li><b>แก้ไขหมุด/ข้อความ:</b> แตะหมุดแล้วเลือก แก้ไข หรือดับเบิลคลิกที่ข้อความ</li>
                         <li><b>แก้ไขรูปทรง/ลูกศร:</b> คลิกที่รูปทรงเพื่อเปิด Popup จากนั้นคลิกไอคอนดินสอ (✏️) เพื่อเข้าสู่โหมดแก้ไขจุดต่างๆ</li>
                         <li><b>เปลี่ยนสี/ลบ:</b> คลิกที่รูปทรงเพื่อเปิด Popup หรือคลิกขวาที่วัตถุใดๆ เพื่อเรียกใช้คำสั่ง</li>
                     </ul>
@@ -438,6 +729,114 @@
         </div>
     </div>
 
+
+    <div id="plan-edit" hidden>ลากกลางภาพเพื่อย้าย ลากมุมกรอบเพื่อย่อขยาย <button id="plan-done">เสร็จ</button></div>
+    <dialog id="batch-progress" aria-labelledby="batch-status"><p id="batch-status" role="status"></p><button id="batch-stop">ยกเลิก</button></dialog>
+    <div id="tmc-sizer" hidden role="group" aria-label="ปรับขนาดแผนภาพ">
+        <div id="tmc-modes" role="group" aria-label="วิธีปรับทุกวง" hidden>
+            <button type="button" id="tmc-equal">ขนาดเท่ากัน</button>
+            <button type="button" id="tmc-relative">ตามสัดส่วน</button>
+        </div>
+        <label id="tmc-size-label" for="tmc-scale">ขนาดวง</label>
+        <button type="button" id="tmc-less" aria-label="ย่อวง">−</button>
+        <input id="tmc-scale" type="range" min="120" max="720" step="1" aria-describedby="tmc-scale-value">
+        <button type="button" id="tmc-more" aria-label="ขยายวง">+</button>
+        <output id="tmc-scale-value" for="tmc-scale"></output>
+        <button type="button" id="tmc-size-close" aria-label="ปรับขนาดเสร็จแล้ว">✓</button>
+    </div>
+    <dialog id="tmc-large" aria-label="ตัวอย่างแผนภาพขนาดใหญ่">
+        <div></div>
+        <button type="button" id="tmc-large-zoom">ขยาย 2 เท่า</button>
+        <button type="button" id="tmc-shrink" aria-label="กลับไปกรอกข้อมูล">ปิดตัวอย่าง</button>
+    </dialog>
+    <div id="tmc-place" hidden role="status">เลือกตำแหน่งบนแผนที่ <button id="tmc-stop">ยกเลิก</button></div>
+    <dialog id="tmc-discard" class="decision" aria-labelledby="tmc-discard-title">
+        <h3 id="tmc-discard-title">ยังไม่ได้บันทึกการแก้ไข TMC</h3>
+        <p>ถ้าทิ้งการแก้ไข ข้อมูลที่กรอกในครั้งนี้จะหายไป</p>
+        <form method="dialog">
+            <button value="stay" class="export-btn-primary" autofocus>กรอกต่อ</button>
+            <button value="discard" class="export-btn-secondary">ทิ้งการแก้ไข</button>
+        </form>
+    </dialog>
+    <dialog id="tmc-editor" aria-labelledby="tmc-heading">
+        <form id="tmc-form">
+            <header>
+                <button type="button" id="tmc-mini" aria-label="ขยายผังย่อ"></button>
+                <div>
+                    <h2 id="tmc-heading" tabindex="-1">ปริมาณจราจรที่ทางแยก</h2>
+                    <p id="tmc-progress" role="status"></p>
+                </div>
+                <button type="button" id="tmc-close" aria-label="ปิดโดยไม่บันทึก">×</button>
+            </header>
+            <div class="tmc-body">
+                <div class="tmc-design">
+                    <label>ชื่อจุด<input id="tmc-name" maxlength="48" placeholder="เช่น แยกปทุมวัน หรือ ถนนพระราม 4"></label>
+                    <div class="tmc-view">
+                        <div id="tmc-preview"></div>
+                        <button type="button" id="tmc-expand" title="ขยายตัวอย่าง" aria-label="ขยายตัวอย่าง"><i class="ph ph-arrows-out-simple" aria-hidden="true"></i></button>
+                    </div>
+                    <div class="tmc-options">
+                        <label>แนวถนน<select id="tmc-style">
+                            <option value="double">เส้นคู่</option>
+                            <option value="single">เส้นเดี่ยว</option>
+                        </select></label>
+                        <label>รูปถนน<select id="tmc-missing">
+                            <option value="-1">สี่แยก</option>
+                            <option value="0">สามแยก ขาดเหนือ</option>
+                            <option value="1">สามแยก ขาดตะวันออก</option>
+                            <option value="2">สามแยก ขาดใต้</option>
+                            <option value="3">สามแยก ขาดตะวันตก</option>
+                            <option value="y">สามแยก Y</option>
+                            <option value="skew">สี่แยกเฉียง</option>
+                            <option value="five">ห้าขา</option>
+                            <option value="six">หกขา</option>
+                            <option value="round">วงเวียน</option>
+                            <option value="uturn">จุดกลับรถ</option>
+                            <option value="segment">ช่วงถนน (ตรงสองทิศ)</option>
+                        </select></label>
+                    </div>
+                    <label class="tmc-range">หมุนถนน<input id="tmc-angle" type="range" min="-45" max="45"><output for="tmc-angle" id="tmc-degrees"></output></label>
+                    <label class="tmc-range">ขนาดวง<input id="tmc-size" type="range" min="120" max="720" step="1"><output for="tmc-size" id="tmc-pixels"></output></label>
+                </div>
+                <div class="tmc-data">
+                    <div class="tmc-options">
+                        <label>ช่วงเวลา<select id="tmc-period">
+                            <option value="am">เช้า</option>
+                            <option value="pm">เย็น</option>
+                            <option value="both">เช้า (เย็น)</option>
+                        </select></label>
+                        <label>ปริมาณต่อท้าย<select id="tmc-extra">
+                            <option value="none">ไม่แสดง</option>
+                            <option value="project">รถโครงการ</option>
+                            <option value="construction">รถก่อสร้าง</option>
+                        </select></label>
+                    </div>
+                    <h3>รถมาจากทิศใด</h3>
+                    <div id="tmc-directions" role="group" aria-label="ทิศทางขาเข้า"></div>
+                    <details class="work-box" id="arm-editor">
+                        <summary>มุมและช่องจราจรของขาที่เลือก</summary>
+                        <div class="tmc-options">
+                            <label>องศาก่อนหมุน<input type="number" id="arm-angle" min="0" max="359" step="1" required></label>
+                            <label>จำนวนช่องเข้า<input type="number" id="arm-count" min="0" max="6" required></label>
+                        </div>
+                        <div id="arm-lanes" class="work-actions"></div>
+                        <p>เรียงจากซ้ายไปขวาเมื่อขับเข้าแยก เลือก 0 เพื่อซ่อนช่องจราจร</p>
+                        <button type="button" id="arm-reset">คืนมุมมาตรฐาน</button>
+                    </details>
+                    <div id="tmc-inputs"></div>
+                    <p id="tmc-key"></p>
+                    <p>หน่วย คัน/ชม. เว้นว่างเพื่อซ่อนลูกศร กรอก 0 เพื่อแสดงค่าศูนย์</p>
+                </div>
+            </div>
+            <p id="tmc-error" role="alert"></p>
+            <footer>
+                <button id="tmc-delete" type="button">ลบทางแยก</button>
+                <button id="tmc-review" type="button" title="ดูผัง" aria-label="ตรวจผังขนาดใหญ่"><i class="ph ph-magnifying-glass-plus" aria-hidden="true"></i></button>
+                <button id="tmc-cancel" type="button">ยกเลิก</button>
+                <button id="tmc-save" type="submit">บันทึกทางแยก</button>
+            </footer>
+        </form>
+    </dialog>
 
     <!-- External JavaScript Libraries -->
     <!-- iro.js Color Picker Library -->
@@ -454,7 +853,7 @@
          (The former leaflet-geometryutil@0.10.1/dist/... URL does not exist and always returned 404.) -->
 
     <!-- Link to your custom JS file. 'defer' makes it run after the HTML is parsed. -->
-    <script src="script.js?v=20261127-2" defer></script>
+    <script src="script.js?v=20261229-5" defer></script>
 
 </body>
 </html>

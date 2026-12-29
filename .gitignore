@@ -6,3 +6,5 @@ playwright-report/
 tests/e2e/.output/
 tests/e2e/node_modules
 tests/e2e/package-lock.json
+# Local review screenshots, demo workbooks and report exports
+/output/

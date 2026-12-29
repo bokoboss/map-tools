@@ -1,3 +1,4 @@
+import { clickTool, exportOriginalFrame } from './toolbar.mjs';
 import { chromium } from 'playwright';
 const OUT = process.env.OUT_DIR;
 const BASE = process.env.BASE_URL;
@@ -9,11 +10,11 @@ const ctx = await b.newContext({ acceptDownloads: true, viewport: { width: 1280,
 const p = await ctx.newPage(); const errs = [];
 p.on('pageerror', e => errs.push(e.message));
 p.on('console', m => { if (m.type() === 'error') errs.push('console: ' + m.text().slice(0, 160)); });
-const tool = async s => { await p.evaluate(() => document.getElementById('main-tool-panel').classList.remove('hidden')); await p.click(s); };
+const tool = selector => clickTool(p, selector);
 await p.goto(BASE); await p.waitForTimeout(900);
 check('maplibre not loaded at start', await p.evaluate(() => !window.maplibregl));
 await p.setInputFiles('#import-csv-input', OUT + '/import-th.csv'); await p.waitForTimeout(800);
-await p.click('#toggle-layers-btn');
+await tool('#toggle-layers-btn');
 await p.click('#layer-options [data-basemap^="Vector · Liberty"]');
 await p.waitForFunction(() => window.maplibregl && currentLayer.isVectorBasemap, null, { timeout: 20000 });
 await p.waitForFunction(() => { const g = currentLayer.getMaplibreMap(); return g.loaded() && g.areTilesLoaded(); }, null, { timeout: 30000 });
@@ -30,17 +31,17 @@ await p.selectOption('#pin-type-select', 'mb'); await p.click('#save-pin-btn');
 check('add pin on vector map', await p.evaluate(() => markers.length) === 8);
 // export A4L 200 dpi
 await tool('#export-image-btn'); await p.fill('#export-title', 'ทดสอบแผนที่ vector');
-const [png] = await Promise.all([p.waitForEvent('download', { timeout: 90000 }), p.click('#export-run-btn')]);
+const [png] = await Promise.all([p.waitForEvent('download', { timeout: 90000 }), exportOriginalFrame(p)]);
 await png.saveAs(OUT + '/vector-a4l.png');
 const [w, h] = pngSize(OUT + '/vector-a4l.png');
 check('vector A4L size', w === 2339 && Math.abs(h - 1654) <= 1, `${w}x${h}`);
 check('pixel ratio restored', await p.evaluate(() => currentLayer.getMaplibreMap().getPixelRatio()) === 1);
 // screen export
 await tool('#export-image-btn'); await p.selectOption('#export-paper', 'screen');
-const [png2] = await Promise.all([p.waitForEvent('download', { timeout: 60000 }), p.click('#export-run-btn')]);
+const [png2] = await Promise.all([p.waitForEvent('download', { timeout: 60000 }), exportOriginalFrame(p)]);
 await png2.saveAs(OUT + '/vector-screen.png');
 // switch back to raster
-await p.click('#toggle-layers-btn'); await p.click('#layer-options [data-basemap="แผนที่ปกติ"]'); await p.waitForTimeout(800);
+await tool('#toggle-layers-btn'); await p.click('#layer-options [data-basemap="แผนที่ปกติ"]'); await p.waitForTimeout(800);
 check('back to raster', await p.evaluate(() => !currentLayer.isVectorBasemap && currentBaseMapName === 'แผนที่ปกติ'));
 check('no gl canvas left', await p.locator('.leaflet-gl-layer').count() === 0);
 check('no page errors', errs.length === 0, errs.join(' | '));

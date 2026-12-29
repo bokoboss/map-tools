@@ -1,3 +1,4 @@
+import { clickTool } from './toolbar.mjs';
 import { chromium } from 'playwright';
 const OUT = process.env.OUT_DIR;
 const BASE = process.env.BASE_URL;
@@ -9,7 +10,7 @@ const browser = await chromium.launch();
 const ctx = await browser.newContext({ acceptDownloads: true, viewport: { width: 1280, height: 800 } });
 const page = await ctx.newPage();
 const errors = [];
-const tool = async (sel) => { await page.evaluate(() => document.getElementById('main-tool-panel').classList.remove('hidden')); await page.click(sel); };
+const tool = selector => clickTool(page, selector);
 page.on('pageerror', e => errors.push(e.message));
 page.on('console', m => { if (m.type() === 'error' && !/tile|Failed to load resource/i.test(m.text())) errors.push(m.text()); });
 await page.goto(URL); await page.waitForFunction(() => window.L && document.querySelector('.leaflet-container'));
