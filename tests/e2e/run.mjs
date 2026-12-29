@@ -8,9 +8,11 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../..');
-const outDir = path.join(here, '.output');
-fs.rmSync(outDir, { recursive: true, force: true });
-fs.mkdirSync(outDir, { recursive: true });
+// A new run must never erase earlier exports or unrelated local review files.
+const outputRoot = path.join(here, '.output');
+fs.mkdirSync(outputRoot, { recursive: true });
+const outDir = fs.mkdtempSync(path.join(outputRoot, 'run-'));
+console.log('Test output:', outDir);
 for (const f of fs.readdirSync(path.join(here, 'fixtures'))) fs.copyFileSync(path.join(here, 'fixtures', f), path.join(outDir, f));
 
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };

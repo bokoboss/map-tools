@@ -1,3 +1,4 @@
+import { clickTool } from './toolbar.mjs';
 import { chromium } from 'playwright';
 const OUT = process.env.OUT_DIR;
 const BASE = process.env.BASE_URL;
@@ -5,7 +6,7 @@ const out = []; const check = (n, ok, x='') => out.push(`${ok?'PASS':'FAIL'} ${n
 const b = await chromium.launch(); const ctx = await b.newContext({ acceptDownloads: true, viewport: { width: 1280, height: 800 } });
 const p = await ctx.newPage(); const errs = [];
 p.on('pageerror', e => errs.push(e.message));
-const tool = async s => { await p.evaluate(() => document.getElementById('main-tool-panel').classList.remove('hidden')); await p.click(s); };
+const tool = selector => clickTool(p, selector);
 const count = () => p.evaluate(() => markers.length);
 await p.goto(BASE); await p.waitForTimeout(900);
 check('undo disabled at start', await p.isDisabled('#undo-btn'));

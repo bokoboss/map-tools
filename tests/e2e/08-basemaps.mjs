@@ -1,3 +1,4 @@
+import { clickTool } from './toolbar.mjs';
 import { chromium } from 'playwright';
 const OUT = process.env.OUT_DIR;
 const BASE = process.env.BASE_URL;
@@ -12,7 +13,7 @@ const names = await p.evaluate(() => [...document.querySelectorAll('#layer-optio
 check('no CARTO basemaps listed', !names.some(n => n.includes('สบายตา (สว่าง)') || n.includes('สบายตา (มืด)')), names.join(' | '));
 check('7 vector styles listed', names.filter(n => n.startsWith('Vector')).length === 7);
 for (const name of names) {
-  await p.click('#toggle-layers-btn');
+  await clickTool(p, '#toggle-layers-btn');
   await p.locator(`#layer-options [data-basemap="${name}"]`).click();
   const isVector = name.startsWith('Vector');
   try {
@@ -30,9 +31,9 @@ for (const name of names) {
   } catch (e) { check(`loads: ${name}`, false, e.message.split('\n')[0]); }
 }
 // export works with a VersaTiles style (different tile host)
-await p.click('#toggle-layers-btn'); await p.click('#layer-options [data-basemap^="Vector · Gray ("]');
+await clickTool(p, '#toggle-layers-btn'); await p.click('#layer-options [data-basemap^="Vector · Gray ("]');
 await p.waitForFunction(() => { const g = currentLayer.getMaplibreMap && currentLayer.getMaplibreMap(); return g && g.isStyleLoaded() && g.loaded() && g.areTilesLoaded(); }, null, { timeout: 40000 });
-await p.evaluate(() => document.getElementById('main-tool-panel').classList.remove('hidden')); await p.click('#export-image-btn');
+await p.click('#export-image-btn');
 await p.selectOption('#export-dpi', '150');
 const [dl] = await Promise.all([p.waitForEvent('download', { timeout: 90000 }), p.click('#export-run-btn')]);
 await dl.saveAs(OUT + '/versatiles-export.png');
@@ -40,14 +41,14 @@ const buf = (await import('node:fs')).readFileSync(OUT + '/versatiles-export.png
 check('export with VersaTiles style', buf.readUInt32BE(16) === 1754, String(buf.readUInt32BE(16)));
 for (const [w, h] of [[1280, 800], [375, 812]]) {
   await p.setViewportSize({ width: w, height: h });
-  await p.click('#toggle-layers-btn'); await p.waitForTimeout(300);
+  await clickTool(p, '#toggle-layers-btn'); await p.waitForTimeout(300);
   const m = await p.evaluate(() => { const r = document.getElementById('layer-panel').getBoundingClientRect(); const el = document.getElementById('layer-panel'); return { bottom: r.bottom, right: r.right, left: r.left, scrollable: el.scrollHeight > el.clientHeight ? getComputedStyle(el).overflowY : 'fits' }; });
   check(`menu fits viewport @${w}`, m.bottom <= h && m.right <= w && m.left >= 0 && (m.scrollable === 'fits' || m.scrollable === 'auto'), JSON.stringify(m));
   check(`current basemap marked @${w}`, await p.evaluate(() => document.querySelectorAll('#layer-options [aria-pressed="true"]').length === 1 && document.querySelector('#layer-options [aria-pressed="true"]').dataset.basemap === currentBaseMapName));
   check(`thumbnails loaded @${w}`, await p.evaluate(async () => { const imgs = [...document.querySelectorAll('#layer-options img')]; imgs.forEach(i => i.loading = 'eager'); await Promise.all(imgs.map(i => i.decode().catch(() => null))); return imgs.length === 12 && imgs.every(i => i.naturalWidth === 160); }));
   check(`hint hidden while menu open @${w}`, !(await p.isVisible('#empty-hint')));
   await p.screenshot({ path: OUT + `/basemap-menu-${w}.png` });
-  await p.click('#toggle-layers-btn');
+  await clickTool(p, '#toggle-layers-btn');
 }
 check('hybrid makes no CARTO requests', carto.length === 0, carto.slice(0, 2).join(' '));
 check('no page errors', errs.length === 0, errs.join(' | '));

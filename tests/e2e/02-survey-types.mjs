@@ -1,3 +1,4 @@
+import { clickTool } from './toolbar.mjs';
 import { chromium } from 'playwright';
 const OUT = process.env.OUT_DIR;
 const BASE = process.env.BASE_URL;
@@ -6,7 +7,7 @@ const out = []; const check = (n, ok, x='') => out.push(`${ok?'PASS':'FAIL'} ${n
 const b = await chromium.launch(); const ctx = await b.newContext({ acceptDownloads: true, viewport: { width: 1280, height: 800 } });
 const p = await ctx.newPage(); const errs = [];
 p.on('pageerror', e => errs.push(e.message));
-const tool = async s => { await p.evaluate(() => document.getElementById('main-tool-panel').classList.remove('hidden')); await p.click(s); };
+const tool = selector => clickTool(p, selector);
 await p.goto(BASE); await p.waitForTimeout(900);
 const addAt = async (x, y, type, label, code) => {
   await p.mouse.click(x, y, { button: 'right' }); await p.locator('#context-menu a', { hasText: 'เพิ่มหมุดที่นี่' }).click();
@@ -59,7 +60,7 @@ check('open file keeps types+legend', await p.evaluate(() => markers.length === 
 await p.setInputFiles('#file-input', OUT + '/saved.json'); await p.waitForTimeout(600);
 check('previous-format file -> general pins', await p.evaluate(() => markers.length === 1 && markers[0].pointType === 'general' && markers[0].radii.length === 2));
 await p.setInputFiles('#file-input', OUT + '/survey.json'); await p.waitForTimeout(600);
-await p.click('#toggle-labels-btn').catch(()=>{}); await tool('#toggle-labels-btn');
+await tool('#toggle-labels-btn'); await tool('#toggle-labels-btn');
 await p.evaluate(() => map.fitBounds(L.latLngBounds(markers.map(m => m.getLatLng())), { padding: [80, 80] }));
 await p.waitForTimeout(1500);
 const [png] = await Promise.all([p.waitForEvent('download', { timeout: 30000 }), (async()=>{await tool('#export-image-btn'); await p.selectOption('#export-paper','screen'); await p.click('#export-run-btn');})()]);
