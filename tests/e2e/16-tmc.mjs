@@ -277,25 +277,32 @@ try {
     await page.evaluate(() => {
         const item = serializeProject().survey.tmc[0];
         for (const angle of [-45, 0, 45]) {
-            for (const extra of ['none', 'project']) {
+            for (const [period, extra] of [['am', 'none'], ['both', 'none'], ['both', 'project']]) {
                 for (const n of [1, 2, 3, 4]) {
                     const counts = Array.from({ length: 16 }, (_, i) => i % 4 < n ?
                         { am: 1360, pm: 1520, amprojectIn: 12, pmprojectOut: 8 } : {});
-                    loadProject({ survey: { tmc: [{ ...item, style: 'single', period: 'both', counts, angle, extra }] } });
+                    const diagram = { ...item, period, counts, angle, extra };
+                    loadProject({ survey: { tmc: [{ ...diagram, style: 'single' }] } });
                     const movements = document.querySelectorAll('.tmc-bubble [data-move]');
                     if (movements.length !== n * 4) throw Error('Missing movement');
+                    const arrows = new Map();
                     for (const node of movements) {
+                        // Compare the stroke, tip and scale independently of lane placement and label width.
+                        arrows.set(node.dataset.move, node.firstElementChild);
                         // Local approach coordinates before rotation: x=0 is the road, y=0 the crossing.
                         const { x, y, width } = node.getBBox();
                         const { e, f } = node.transform.baseVal.getItem(0).matrix;
                         if (e + x + width > -3 || f + y < 3) throw Error('Movement crosses a road: ' + node.dataset.move);
                     }
-                    loadProject({ survey: { tmc: [{ ...item, style: 'double', period: 'both', counts, angle, extra }] } });
+                    loadProject({ survey: { tmc: [{ ...diagram, style: 'double' }] } });
                     // All four arms have equal width here. The first horizontal edge is at -halfWidth.
                     const road = document.querySelector('.tmc-bubble path').getAttribute('d');
                     const halfWidth = Math.abs(Number(road.match(/^M[\d.]+ (-[\d.]+)H/)[1]));
                     const mouth = halfWidth + 10;
                     for (const node of document.querySelectorAll('.tmc-bubble [data-move]')) {
+                        if (!node.firstElementChild.isEqualNode(arrows.get(node.dataset.move))) {
+                            throw Error('Arrow differs between road styles: ' + node.dataset.move);
+                        }
                         const { x, y, width } = node.getBBox();
                         const { e, f } = node.transform.baseVal.getItem(0).matrix;
                         if (e + x < -halfWidth || e + x + width > halfWidth || f + y < mouth + 6) {
@@ -307,6 +314,7 @@ try {
         }
     });
     console.log('PASS single-line labels and arrows stay left of the road on every approach');
+    console.log('PASS all four movements use identical arrows on single and double roads');
     assert.deepEqual(errors, []);
     console.log('PASS double-line labels fit and arrows stop before the mouth');
 } finally {
