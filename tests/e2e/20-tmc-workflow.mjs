@@ -31,8 +31,13 @@ const moveHandle = async (delta, touch) => {
         await session.detach();
     } else {
         await page.mouse.move(x, y);
+        // Finish a keyboard interaction immediately before starting the drag.
+        await page.keyboard.press('Shift');
         await page.mouse.down();
-        await page.mouse.move(x + delta, y + delta, { steps: 5 });
+        await page.mouse.move(x + delta / 2, y + delta / 2);
+        // Hold the intermediate size past the 120 ms history debounce.
+        await page.waitForTimeout(180);
+        await page.mouse.move(x + delta, y + delta, { steps: 4 });
         await page.mouse.up();
     }
     await page.waitForSelector('#tmc-sizer');
@@ -97,6 +102,7 @@ try {
     assert.deepEqual(bigger.point, first.point);
     assert.deepEqual(bigger.counts, first.counts);
     await page.keyboard.press('Control+z');
+    assert.equal((await state())[0].size, first.size, 'undo must restore the pre-drag size in one step');
     assert.deepEqual(await state(), [first]);
     await page.keyboard.press('Control+y');
     assert.deepEqual(await state(), [bigger]);

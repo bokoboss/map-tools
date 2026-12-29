@@ -1262,14 +1262,15 @@ function loadProject(data, { fitView = false } = {}) {
     }
     updateLegend();
     if (fitView && data.view && data.view.center) {
-        map.setView(data.view.center, data.view.zoom || map.getZoom());
+        // Finish restoration before the next user command can change the view.
+        map.setView(data.view.center, data.view.zoom ?? map.getZoom(), { animate: false, reset: true });
     } else if (fitView) {
         const bounds = L.latLngBounds([]);
         markers.forEach(m => bounds.extend(m.getLatLng()));
         for (const item of tmc.serialize()) bounds.extend(item.point);
         if (planOverlay.data) bounds.extend([planOverlay.data.nw, planOverlay.data.se]);
         drawnItems.eachLayer(l => { if (l.getBounds) bounds.extend(l.getBounds()); else if (l.getLatLng) bounds.extend(l.getLatLng()); });
-        if (bounds.isValid()) map.fitBounds(bounds, { padding: [40, 40], maxZoom: 17 });
+        if (bounds.isValid()) map.fitBounds(bounds, { padding: [40, 40], maxZoom: 17, animate: false });
     }
 }
 
@@ -2721,7 +2722,8 @@ async function importPointsCsv(text) {
         added++;
     }
     updateLegend();
-    if (bounds.isValid()) map.fitBounds(bounds, { padding: [60, 60], maxZoom: 17 });
+    // Complete the fit before a point-list click can request another zoom.
+    if (bounds.isValid()) map.fitBounds(bounds, { padding: [60, 60], maxZoom: 17, animate: false });
     clearTimeout(historyTimer);
     recordHistory();
     showToast(`นำเข้า ${added} จุด${skipped ? ` (ข้าม ${skipped} แถวที่พิกัดไม่ถูกต้อง)` : ''}` +
@@ -2917,6 +2919,7 @@ function updateHistoryButtons() {
 
 function recordHistory() {
     if (study.busy) return;
+    clearTimeout(historyTimer);
     historyTimer = null;
     const snap = projectSnapshot();
     if (currentSnapshotMatches(snap)) return;
@@ -4978,6 +4981,9 @@ const tmc = (() => {
         handle.onpointerdown = event => {
             if (!event.isPrimary || event.button !== 0 || study.busy) return;
             event.stopPropagation();
+            // Flush the previous interaction before a resize can change the
+            // snapshot. Pointer release commits the entire drag as one edit.
+            if (historyTimer !== null) recordHistory();
             const record = records.get(data.id);
             const rect = content.getBoundingClientRect();
             const x = rect.left + data.size / 2, y = rect.top + data.size * 252 / 452;

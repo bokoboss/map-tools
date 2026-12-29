@@ -80,6 +80,9 @@ try {
     await dialog.locator('[value=skip]').click();
     await page.waitForFunction(() => markers.length === 4);
     assert.deepEqual(await codes(), ['TMC-01', 'MB-01', 'TMC-03', 'TMC-02']);
+    // An immediate selection must not race a pending zoom from the CSV import.
+    assert.ok(await page.evaluate(() => markers.slice(1).every(m => map.getBounds().contains(m.getLatLng()))),
+        'all three newly imported points are visible before selecting a row');
     console.log('PASS duplicates across map and file, cancel, skip, reserved auto codes');
 
     await page.click('#toggle-points');
