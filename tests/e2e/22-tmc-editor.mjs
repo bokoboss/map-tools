@@ -22,11 +22,11 @@ const sizes = async () => (await state()).map(row => row.size);
 try {
     await page.goto(process.env.BASE_URL);
     await page.evaluate(() => document.fonts.ready);
-    // Reference derived from the 24 original SVGs (tmc-colors-03d6001).
-    // Only label orientation, group order and spacing to fit the rim changed.
+    // Keep the original double-road layouts independent of the single-road
+    // reference, which uses the same arrows with centreline clearance.
     const diagrams = await page.evaluate(() => {
-        const all = [];
-        for (const style of ['double', 'single']) for (const period of ['am', 'both']) {
+        const all = { double: [], single: [] };
+        for (const style of Object.keys(all)) for (const period of ['am', 'both']) {
             for (const extra of ['none', 'project']) for (const angle of [0, 35, -45]) {
                 const counts = Array.from({ length: 16 }, (_, i) =>
                     ({ am: 113 + i, pm: 408 + i, amprojectIn: 21, pmprojectOut: 24 }));
@@ -35,13 +35,14 @@ try {
                 tmc.setVisible(true);
                 const svg = document.querySelector('.tmc-art svg');
                 if (svg.querySelectorAll('[data-move]').length !== 16) throw Error('Missing movements');
-                all.push(svg.outerHTML);
+                all[style].push(svg.outerHTML);
             }
         }
         return all;
     });
-    assert.equal(createHash('sha256').update(JSON.stringify(diagrams)).digest('hex'),
-        '2aaea00268c27a38873788eb10d54aca42ddb87c36561f2a0b0f2b2f8428f66f');
+    const digest = svgs => createHash('sha256').update(JSON.stringify(svgs)).digest('hex');
+    assert.equal(digest(diagrams.double), '3154fab2edfe67672c15107d598e45baae939dead87e56ae4e085f53e1f2b167');
+    assert.equal(digest(diagrams.single), '7608e06b2619cca374c60088acd5cdde0744e893a9d5fba1d04b3eeb869fc08d');
     console.log('PASS 24 standard SVGs match the verified base-first layouts, including geometry and black arrows');
 
     await page.evaluate(() => {

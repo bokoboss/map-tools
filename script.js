@@ -4849,17 +4849,12 @@ const tmc = (() => {
     }
 
     // Explicit tips keep the same geometry when many inline SVGs share the page.
-    function arrow(turn, double) {
-        const [d, x, y, angle] = double ? [
+    function arrow(turn) {
+        const [d, x, y, angle] = [
             ['M0 0V-17Q0 -26 -9 -26H-12', -17, -26, -90],
             ['M0 0V-22', 0, -26, 0],
             ['M0 0V-17Q0 -26 9 -26H12', 17, -26, 90],
             ['M-7 0V-18A7 7 0 0 1 7 -18V-7', 7, -1, 180]
-        ][turn] : [
-            ['M0 0Q0 -28 -23 -31', -29, -32, -80],
-            ['M0 0V-58', 0, -64, 0],
-            ['M0 0Q0 -28 23 -31', 29, -32, 80],
-            ['M-10 0V-16C-10 -37 11 -37 11 -16V-9', 11, -3, 180]
         ][turn];
         return `<path d="${d}" fill="none" stroke="#111" stroke-width="3.1" stroke-linecap="round"/>
             <path d="M0 0L-4.8 11L0 9L4.8 11Z" transform="translate(${x} ${y}) rotate(${angle})" fill="#111"/>`;
@@ -4899,8 +4894,8 @@ const tmc = (() => {
     // Use the standard turn glyphs for orthogonal exits. At other bearings
     // the tip follows the actual exit rather than the order of the arm IDs.
     function movementArrow(delta) {
-        if (delta === 0) return arrow(3, true);
-        if (delta % 90 === 0) return arrow(delta / 90 - 1, true);
+        if (delta === 0) return arrow(3);
+        if (delta % 90 === 0) return arrow(delta / 90 - 1);
         const turn = delta - 180, a = radians(turn);
         const x = 8 * Math.sign(turn) * (1 - Math.cos(a)), y = -16 - 8 * Math.abs(Math.sin(a));
         const tx = x + 10 * Math.sin(a), ty = y - 10 * Math.cos(a);
@@ -5075,16 +5070,16 @@ const tmc = (() => {
         let art = custom ? radialDiagram(data, highlight) : road(data, widths);
         if (!custom) rows.forEach((row, i) => {
             if (i === data.missing) return;
-            const half = widths[i % 2], mouth = widths[1 - i % 2] + 10;
+            const half = widths[i % 2], mouth = double ? widths[1 - i % 2] + 10 : 28;
             // In single-line mode the centreline borders the inbound lanes on
             // their right. Allow for the full bend of the innermost turn.
-            const inside = row.at(-1)?.turn === 2 ? 29 * scale + 10 : 23;
-            const dy = double ? mouth + (26 + 14) * scale : 64 * scale + 21;
+            const inside = row.at(-1)?.turn === 2 ? 17 * scale + 10 : 23;
+            const dy = mouth + (26 + 14) * scale;
             const heading = headingOf(data, i);
             art += `<g transform="rotate(${180 + i * 90})">`;
             if (highlight === i) {
                 const w = double ? half - 3 : 142;
-                art += `<rect x="${-w}" y="${double ? mouth : 28}" width="${double ? w * 2 : w - 5}" height="48" rx="6" fill="#0f92bb" opacity=".10"/>`;
+                art += `<rect x="${-w}" y="${mouth}" width="${double ? w * 2 : w - 5}" height="48" rx="6" fill="#0f92bb" opacity=".10"/>`;
             }
             // Lane symbols are an overlay, never a reason to switch templates.
             if (data.lanes[i].length) {
@@ -5096,13 +5091,13 @@ const tmc = (() => {
                 const dx = double ? -half + 22 * scale + spacing * j
                     : -inside - (row.length - 1 - j) * (paired ? 34 : dense ? 27 : 32);
                 const beforeUTurn = turn === 2 && row[j + 1]?.turn === 3;
-                const arrowWidth = beforeUTurn ? (double ? 0.8 : 0.6) : 1;
+                const arrowWidth = beforeUTurn ? 0.8 : 1;
                 const size = lines.length > 1 ? 15 : dense ? 19 : 22;
                 // Keep the top arm below the name strip and the others inside the circular rim.
                 const radius = Math.sqrt((i === 0 ? 195 : 210) ** 2 - (Math.abs(dx) + size * lines.length / 2) ** 2);
                 const space = Math.floor(radius - dy - 6);
                 art += `<g data-move="${i}-${turn}" transform="translate(${dx} ${dy})">
-                    <g transform="scale(${scale * arrowWidth} ${scale})">${arrow(turn, double)}</g>
+                    <g transform="scale(${scale * arrowWidth} ${scale})">${arrow(turn)}</g>
                     ${volumeLabels(lines, size, space, heading)}</g>`;
             });
             art += '</g>';
