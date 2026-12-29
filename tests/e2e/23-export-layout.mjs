@@ -24,7 +24,7 @@ const main = () => page.evaluate(() => {
     return { markers, survey, history: [historyIndex, historyStack.length], autosave: localStorage.getItem(AUTOSAVE_KEY) };
 });
 const preview = () => page.evaluate(() => ({
-    rows: tmc.serialize(), label: markers[0].getTooltip().options.offset, issues: clippedItems()
+    rows: tmc.serialize(), pin: pinOffsetFor(markers[0]), label: markers[0].getTooltip().options.offset, issues: clippedItems()
 }));
 const centre = () => page.evaluate(() => {
     const f = exportArea(), point = map.latLngToContainerPoint(tmc.serialize()[0].point);
@@ -107,10 +107,19 @@ try {
     assert.ok(fitted.rows[0].size < 210);
     assert.deepEqual(fitted.rows[1], original.survey.tmc[1]);
     assert.notDeepEqual(fitted.label, original.markers[0].labelOffset);
+    assert.ok(await page.evaluate(() => {
+        const m = markers[0], centre = map.latLngToContainerPoint(m.getLatLng());
+        const dot = m.getElement().querySelector('.pin-link circle').getBoundingClientRect();
+        const a = m.getElement().getBoundingClientRect();
+        const b = document.querySelector('.tmc-leader svg > circle').getBoundingClientRect();
+        return centre.distanceTo([dot.left + dot.width / 2, dot.top + dot.height / 2]) < 1 &&
+            (a.left > b.right || a.right < b.left || a.top > b.bottom || a.bottom < b.top);
+    }));
     assert.deepEqual(await main(), original);
     await shot('square-fitted');
     await click('export-cancel-btn');
     assert.deepEqual(await main(), original);
+    assert.equal(await page.locator('.pin-link').count(), 0);
     await page.reload();
     assert.equal((await main()).survey.tmc[0].size, 210);
     console.log('PASS 375×812 missing circle and clipped label, omitted anchors, hidden labels, collapsed frame, cancel and reload');
@@ -157,6 +166,7 @@ try {
     const saved = await main();
     assert.equal(saved.survey.views[0].bubbles[0].size, 150);
     assert.deepEqual(saved.survey.views[0].labelsAt[0].offset, moved.label);
+    assert.deepEqual(saved.survey.views[0].labelsAt[0].pinOffset, moved.pin);
     assert.deepEqual(saved.survey.tmc, reloaded.survey.tmc);
     assert.deepEqual(saved.markers, reloaded.markers);
     await click('export-cancel-btn');
@@ -165,6 +175,7 @@ try {
     await page.waitForSelector('#export-frame');
     assert.deepEqual((await preview()).rows, moved.rows);
     assert.deepEqual((await preview()).label, moved.label);
+    assert.deepEqual((await preview()).pin, moved.pin);
     await click('export-cancel-btn');
     assert.deepEqual(await main(), saved);
     console.log('PASS temporary manual bubble sizing, dragging and label offsets stored only in the named frame');
@@ -178,6 +189,8 @@ try {
     const applied = await main();
     assert.deepEqual(applied.survey.tmc, plan.rows);
     assert.deepEqual(applied.markers[0].labelOffset, plan.label);
+    assert.deepEqual(applied.markers[0].pinOffset, plan.pin);
+    assert.deepEqual(applied.markers[0].latlng, original.markers[0].latlng);
     assert.equal(applied.history[0], saved.history[0] + 1);
     await page.keyboard.press('Control+z');
     assert.deepEqual((await main()).survey, saved.survey);
@@ -197,6 +210,7 @@ try {
     assert.deepEqual((await main()).survey, applied.survey);
     await page.reload();
     assert.deepEqual((await main()).survey.tmc, plan.rows);
+    assert.deepEqual((await main()).markers, applied.markers);
     console.log('PASS explicit apply is one undo, failed renderer preserves redo and applied layout survives reload');
 
     await frame('screen');

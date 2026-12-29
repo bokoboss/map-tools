@@ -388,6 +388,7 @@ function resetRadiusForm() {
 // --- Permanent labels beside pins (code bold + name); hidden with the label toggle ---
 function refreshMarkerLabel(marker) {
     marker.getElement()?.setAttribute('aria-label', displayName(marker) || SURVEY_TYPES[marker.pointType].label);
+    renderPin(marker);
     marker.unbindTooltip();
     const code = marker.code ? `<b>${escapeHtml(marker.code)}</b>` : '';
     const name = marker.labelText ? escapeHtml(marker.labelText) : '';
@@ -1027,11 +1028,13 @@ function createMarkerFromData(data) {
     newMarker.pointType = pointType;
     newMarker.code = pointType === 'general' ? '' : String(data.code || '');
     newMarker.radii = data.radii || [];
-    if (Array.isArray(data.labelOffset) && data.labelOffset.length === 2 && data.labelOffset.every(Number.isFinite)) {
-        newMarker.labelOffset = data.labelOffset;
-    }
+    newMarker.labelOffset = pixelOffset(data.labelOffset);
+    newMarker.pinOffset = pixelOffset(data.pinOffset);
     newMarker.on('tooltipopen', event => enableLabelDrag(newMarker, event.tooltip));
-    newMarker.on('add', () => newMarker.getElement()?.setAttribute('aria-label', displayName(newMarker) || SURVEY_TYPES[newMarker.pointType].label));
+    newMarker.on('add', () => {
+        newMarker.getElement()?.setAttribute('aria-label', displayName(newMarker) || SURVEY_TYPES[newMarker.pointType].label);
+        renderPin(newMarker);
+    });
     newMarker.on('dragend', renderTraffic);
     newMarker.circleLayerGroup = L.layerGroup().addTo(map);
     newMarker.bindPopup(createPopupContent(newMarker), {
@@ -1160,6 +1163,7 @@ function serializeProject() {
             pointType: marker.pointType || 'general',
             code: marker.code || '',
             labelOffset: marker.labelOffset,
+            pinOffset: marker.pinOffset,
             latlng: latLngPlain(marker.getLatLng()),
             radii: marker.radii
         })),
@@ -1248,6 +1252,7 @@ function loadProject(data, { fitView = false } = {}) {
                 pointType: normalizeType(markerData.pointType),
                 code: String(markerData.code ?? ''),
                 labelOffset: markerData.labelOffset,
+                pinOffset: markerData.pinOffset,
                 latlng: markerData.latlng,
                 radii: Array.isArray(markerData.radii)
                     ? markerData.radii.filter(r => Number(r.distance) > 0).map(r => ({ id: r.id, distance: Number(r.distance), color: safeColor(r.color) }))
@@ -1585,9 +1590,58 @@ function layoutExportFrame() {
     previewExport();
 }
 
-// The renderer edits a private set of bubble records and tooltip offsets.
+// The renderer edits a private set of bubble, symbol and tooltip offsets.
 // History, project files and autosave continue to read the main layout.
 let exportLayout = null;
+function pixelOffset(pair) {
+    if (Array.isArray(pair) && pair.length === 2 && pair.every(n => Number.isFinite(n) && Math.abs(n) <= 20000)) {
+        return pair.slice();
+    }
+}
+function pinOffsetFor(marker) {
+    return exportLayout ? exportLayout.pins.get(marker) : marker.pinOffset;
+}
+// Offset the artwork, never Leaflet's LatLng. The dot at the geographic
+// anchor remains the origin for distances, rings, routing and file exchange.
+function pinLink(x, y) {
+    if (!x && !y) return '';
+    return `<g stroke-linecap="round" fill="#12334a">
+        <path d="M0 0L${x} ${y}" stroke="white" stroke-width="4"/>
+        <path d="M0 0L${x} ${y}" stroke="#12334a" stroke-width="1.5"/>
+        <circle r="3" stroke="white" stroke-width="1.5"/></g>`;
+}
+function renderPin(marker) {
+    const el = marker.getElement();
+    if (!el) return;
+    const offset = pinOffsetFor(marker), [x, y] = offset || [0, 0];
+    const [ax, ay] = marker.options.icon.options.iconAnchor;
+    el.style.marginLeft = (x - ax) + 'px';
+    el.style.marginTop = (y - ay) + 'px';
+    el.querySelector('.survey-marker-icon')?.classList.toggle('arranged', !!offset);
+    stylePinLabel(marker, marker.getTooltip());
+    el.querySelector('.pin-link')?.remove();
+    if (x || y) {
+        const left = Math.min(0, x) - 5, top = Math.min(0, y) - 5;
+        const w = Math.abs(x) + 10, h = Math.abs(y) + 10;
+        el.insertAdjacentHTML('afterbegin', `<div class="pin-link" style="left:${ax - x + left}px;top:${ay - y + top}px">
+            <svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="${left} ${top} ${w} ${h}">${pinLink(x, y)}</svg></div>`);
+    }
+    const popup = marker.getPopup();
+    if (popup) popup.options.offset = [x, y + 7 + (offset && ['mb', 'tmc_signal'].includes(marker.pointType) ? 41 : 0)];
+}
+function positionPin(marker, offset) {
+    if (exportLayout) exportLayout.pins.set(marker, offset);
+    else marker.pinOffset = offset;
+    renderPin(marker);
+}
+function stylePinLabel(marker, tooltip) {
+    const label = tooltip?.getElement(), arranged = !!pinOffsetFor(marker);
+    if (label && label.classList.contains('arranged') !== arranged) {
+        label.classList.toggle('arranged', arranged);
+        // Leaflet centres tooltips using their height at the last update.
+        tooltip.update();
+    }
+}
 function labelOffsetFor(marker) {
     return exportLayout ? exportLayout.offsets.get(marker) : marker.labelOffset;
 }
@@ -1604,16 +1658,17 @@ function positionLabel(marker, offset) {
 function beginExportLayout() {
     if (exportLayout || study.busy) return;
     const rows = tmc.serialize();
-    exportLayout = { rows, offsets: new Map(markers.map(m => [m, m.labelOffset])),
+    exportLayout = { rows, offsets: new Map(markers.map(m => [m, m.labelOffset])), pins: new Map(markers.map(m => [m, m.pinOffset])),
         hidden: [...hiddenLayers], legend: legendVisible, labels: areLabelsVisible };
     tmc.restore(rows, tmc.links);
-    markers.forEach(m => m.dragging.disable());
+    markers.forEach(m => m.dragging?.disable());
 }
 getEl('apply-layout').onclick = () => {
     if (!exportLayout || study.busy) return;
     // Later adjustments still belong only to this preview.
     exportLayout.rows = tmc.serialize().map(d => ({ ...d, offset: d.offset.slice() }));
     for (const [marker, offset] of exportLayout.offsets) {
+        marker.pinOffset = exportLayout.pins.get(marker)?.slice();
         if (offset) marker.labelOffset = offset.slice();
         else delete marker.labelOffset;
     }
@@ -1631,7 +1686,7 @@ function openExportPanel() {
     exportLegend.checked = legendVisible;
     exportLabels.checked = areLabelsVisible;
     beginExportLayout();
-    getEl('export-layout').hidden = !tmc.count && !markers.some(m => m.getTooltip());
+    getEl('export-layout').hidden = !tmc.count && !markers.length;
     exportPanel.classList.remove('hidden');
     document.body.classList.add('export-framing');
     observeExportLegend.observe(legendControl.getContainer(), { childList: true });
@@ -1656,7 +1711,10 @@ function closeExportPanel() {
         areLabelsVisible = main.labels;
         toggleLegendBtn.setAttribute('aria-pressed', String(legendVisible));
         applyLabelVisibility();
-        markers.forEach(m => positionLabel(m, m.labelOffset));
+        for (const m of markers) {
+            renderPin(m);
+            positionLabel(m, m.labelOffset);
+        }
         updateLegend();
     }
 }
@@ -1841,9 +1899,12 @@ function clippedItems() {
         }
     }
     if (!hiddenLayers.has('tmc')) tmc.checkBounds(check);
-    if (exportLabels.checked) for (const m of markers) {
-        if (!map.hasLayer(m) || !(m.code || m.labelText)) continue;
-        check(m.getLatLng(), m.getTooltip()?.getElement(), 'ป้าย ' + displayName(m));
+    for (const m of markers) {
+        if (!map.hasLayer(m)) continue;
+        if (pinOffsetFor(m)) check(m.getLatLng(), m.getElement(), 'หมุด ' + (displayName(m) || SURVEY_TYPES[m.pointType].label));
+        if (exportLabels.checked && (m.code || m.labelText)) {
+            check(m.getLatLng(), m.getTooltip()?.getElement(), 'ป้าย ' + displayName(m));
+        }
     }
     return issues;
 }
@@ -3261,15 +3322,18 @@ getEl('move-labels').onchange = event => {
 };
 getEl('reset-labels').onclick = () => {
     for (const marker of markers) {
-        delete marker.labelOffset;
-        refreshMarkerLabel(marker);
+        positionPin(marker, undefined);
+        positionLabel(marker, undefined);
     }
+    tmc.restore(tmc.serialize().map(d => ({ ...d, badgeOffset: undefined })), tmc.links);
     recordHistory();
 };
 
 function enableLabelDrag(marker, tooltip) {
     const el = tooltip.getElement();
-    if (!el || el.onpointerdown) return;
+    if (!el) return;
+    stylePinLabel(marker, tooltip);
+    if (el.onpointerdown) return;
     L.DomEvent.disableClickPropagation(el);
     el.onpointerdown = event => {
         if ((!exportLayout && !getEl('move-labels').checked) || event.button !== 0) return;
@@ -3940,7 +4004,8 @@ getEl('coord-center').addEventListener('click', () => {
         }
         for (const m of project.markers) {
             add('Point', position(m.latlng), {
-                code: m.code, name: m.labelText, pointType: m.pointType, color: m.markerColor, radii: m.radii, labelOffset: m.labelOffset
+                code: m.code, name: m.labelText, pointType: m.pointType, color: m.markerColor, radii: m.radii,
+                labelOffset: m.labelOffset, pinOffset: m.pinOffset
             });
         }
         for (const shape of project.shapes) {
@@ -4015,7 +4080,7 @@ getEl('coord-center').addEventListener('click', () => {
                     const radii = Array.isArray(p.radii) ? p.radii.filter(r => Number.isFinite(r?.distance) && r.distance > 0)
                         .map((r, id) => ({ id: id + 1, distance: r.distance, color: safeColor(r.color) })) : [];
                     pins.push({ code, pointType, duplicate, latlng, labelText: labelText || (pointType === 'general' ? code : ''),
-                        markerColor: SURVEY_TYPES[pointType].color || color, radii, labelOffset: p.labelOffset });
+                        markerColor: SURVEY_TYPES[pointType].color || color, radii, labelOffset: p.labelOffset, pinOffset: p.pinOffset });
                 }
             } else if (type === 'LineString' && p.mapTools === 'arrow') {
                 shapes.push({ kind: 'arrow', latlngs: L.GeoJSON.coordsToLatLngs(coordinates), color });
@@ -4519,6 +4584,7 @@ const tmc = (() => {
 
     function normalize(row) {
         const { id, point, offset, angle, size, missing, period, extra, style } = row || {};
+        const badgeOffset = pixelOffset(row?.badgeOffset);
         if (!Number.isSafeInteger(id) || id < 1 || !Number.isFinite(point?.lat) || Math.abs(point.lat) > 90 ||
             !Number.isFinite(point.lng) || Math.abs(point.lng) > 180) return null;
         const geometry = typeof row.geometry === 'string' && Object.hasOwn(bearings, row.geometry) ? row.geometry : 'standard';
@@ -4532,8 +4598,8 @@ const tmc = (() => {
         });
         return {
             id, point: latLngPlain(point), name: String(row.name ?? '').slice(0, 48),
-            offset: Array.isArray(offset) && offset.length === 2 && offset.every(v => Number.isFinite(v) && Math.abs(v) <= 20000)
-                ? offset.slice() : [210, -100],
+            offset: pixelOffset(offset) || [210, -100],
+            ...(badgeOffset && { badgeOffset }),
             angle: Number.isInteger(angle) && Math.abs(angle) <= angleLimit(geometry) ? angle : 0,
             size: Number.isInteger(size) && size >= 120 && size <= 720 ? size : 320,
             missing: geometry === 'standard' && Number.isInteger(missing) && missing >= 0 && missing < 4 ? missing : -1,
@@ -4869,19 +4935,20 @@ const tmc = (() => {
     // Both markers use the same geographical point. Only the icon's pixel
     // anchor changes on drop, so zooming or framing a report keeps the layout.
     function leader(data, offset) {
-        const [x, y] = offset, length = Math.hypot(x, y);
-        const angle = Math.atan2(y, x) * 180 / Math.PI;
-        const width = Math.abs(x) + 36, height = Math.abs(y) + 36;
-        const left = Math.min(0, x) - 18, top = Math.min(0, y) - 18;
-        const line = length > data.size / 2 + 20 ? `<g transform="rotate(${angle})">
+        const [x, y] = offset, [bx, by] = data.badgeOffset || [0, 0];
+        const length = Math.hypot(x - bx, y - by);
+        const angle = Math.atan2(y - by, x - bx) * 180 / Math.PI;
+        const left = Math.min(0, x, bx) - 18, top = Math.min(0, y, by) - 18;
+        const width = Math.max(0, x, bx) - left + 18, height = Math.max(0, y, by) - top + 18;
+        const line = length > data.size / 2 + 20 ? `<g transform="translate(${bx} ${by}) rotate(${angle})">
             <path d="M16 0H${length}" stroke="white" stroke-width="5"/>
             <path d="M18 0H${length}" stroke="${navy}" stroke-width="2"/>
             <path d="M14 0L26 -5L23 0L26 5Z" fill="${navy}"/></g>` : '';
         // Keep CSS positioning off the SVG itself (also serialized by html2canvas).
         return `<div style="position:absolute;left:${left}px;top:${top}px;width:${width}px;height:${height}px">
             <svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${left} ${top} ${width} ${height}">
-            ${line}<circle r="12" stroke="white" stroke-width="2" fill="${navy}"/>
-            <text y="4" font-family="Arial" font-size="11" font-weight="bold" fill="white" text-anchor="middle">${number(data.id)}</text></svg></div>`;
+            ${pinLink(bx, by)}${line}<circle cx="${bx}" cy="${by}" r="12" stroke="white" stroke-width="2" fill="${navy}"/>
+            <text x="${bx}" y="${by + 4}" font-family="Arial" font-size="11" font-weight="bold" fill="white" text-anchor="middle">${number(data.id)}</text></svg></div>`;
     }
 
     function iconAnchor(data) {
@@ -5026,7 +5093,7 @@ const tmc = (() => {
     function add(data) {
         data.offset = keepClear(data, data.offset);
         const target = L.marker(data.point, {
-            pane: 'tmcPane', interactive: false, keyboard: false, zIndexOffset: -1000,
+            pane: 'shadowPane', interactive: false, keyboard: false, zIndexOffset: -1000,
             icon: L.divIcon({ className: 'tmc-leader', iconSize: [0, 0], html: leader(data, data.offset) })
         }).addTo(layers);
         const bubble = L.marker(data.point, {
@@ -5790,8 +5857,9 @@ const tmc = (() => {
         },
         get links() { return links; },
         checkBounds(check) {
-            for (const { data, bubble } of records.values()) {
+            for (const { data, bubble, target } of records.values()) {
                 check(data.point, bubble.getElement(), 'TMC ' + number(data.id) + (data.name ? ' ' + data.name : ''));
+                if (data.badgeOffset) check(data.point, target.getElement()?.querySelector('svg > circle'), 'เลข TMC ' + number(data.id));
             }
         },
         serialize: () => Array.from(records.values(), record => record.data),
@@ -6075,10 +6143,11 @@ const study = (() => {
             ...(framed && exportSettings.hidden && { compact: true }),
             legend: framed ? exportLegend.checked : legendVisible, labels: framed ? exportLabels.checked : areLabelsVisible,
             north: exportNorth.checked, scale: exportScale.checked, expanded: reportTemplate.open,
-            bubbles: tmc.serialize().map(d => ({ id: d.id, point: d.point, offset: d.offset, size: d.size })),
+            bubbles: tmc.serialize().map(({ id, point, offset, badgeOffset, size }) =>
+                ({ id, point, offset, size, ...(badgeOffset && { badgeOffset }) })),
             labelsAt: markers.map(m => {
-                const offset = labelOffsetFor(m);
-                return { key: pinKey(m), ...(offset && { offset }) };
+                const offset = labelOffsetFor(m), pinOffset = pinOffsetFor(m);
+                return { key: pinKey(m), ...(pinOffset && { pinOffset }), ...(offset && { offset }) };
             }) };
     }
     function saveView(framed) {
@@ -6113,12 +6182,16 @@ const study = (() => {
     function applyLabels(view) {
         const positions = new Map();
         if (Array.isArray(view.labelsAt)) for (const item of view.labelsAt) {
-            if (typeof item?.key === 'string') positions.set(item.key, item.offset);
+            if (typeof item?.key !== 'string') continue;
+            // Several unnumbered pins can have the exact same coordinate.
+            if (!positions.has(item.key)) positions.set(item.key, []);
+            positions.get(item.key).push(item);
         }
         for (const marker of markers) {
-            if (!positions.has(pinKey(marker))) continue;
-            const offset = positions.get(pinKey(marker));
-            positionLabel(marker, Array.isArray(offset) && offset.length === 2 && offset.every(Number.isFinite) ? offset : undefined);
+            const item = positions.get(pinKey(marker))?.shift();
+            if (!item) continue;
+            positionPin(marker, pixelOffset(item.pinOffset));
+            positionLabel(marker, pixelOffset(item.offset));
         }
     }
     function showLayers(view) {
@@ -6140,7 +6213,7 @@ const study = (() => {
         const rows = tmc.serialize().map(row => {
             const layout = offsets.get(row.id);
             const same = layout && row.point.lat === layout.point.lat && row.point.lng === layout.point.lng;
-            return { ...row, ...(same ? { size: layout.size, offset: layout.offset } : {}), period: time || row.period };
+            return { ...row, ...(same ? { size: layout.size, offset: layout.offset, badgeOffset: layout.badgeOffset } : {}), period: time || row.period };
         });
         tmc.restore(rows, tmc.links);
         showLayers(view);
@@ -6288,11 +6361,16 @@ function arrangeSurvey(framed, shrink = false, onlyId = null) {
     const area = framed ? exportArea() : map.getContainer().getBoundingClientRect();
     const box = (x, y, w, h) => ({ x, y, w, h });
     const inside = p => inArea(area, p);
+    const fits = r => r.x >= area.left + 5 && r.y >= area.top + 5 &&
+        r.x + r.w <= area.right - 5 && r.y + r.h <= area.bottom - 5;
+    function overlapArea(a, b, gap = 5) {
+        const w = Math.min(b.x + b.w, a.x + a.w + gap) - Math.max(b.x, a.x - gap);
+        const h = Math.min(b.y + b.h, a.y + a.h + gap) - Math.max(b.y, a.y - gap);
+        return w > 0 && h > 0 ? w * h : 0;
+    }
     const obstacles = [];
     const position = p => map.latLngToContainerPoint(p);
-    const block = p => obstacles.push(box(p.x - 16, p.y - 16, 32, 32));
     const visible = markers.filter(m => map.hasLayer(m) && inside(position(m.getLatLng())));
-    visible.forEach(m => block(position(m.getLatLng())));
     const rows = tmc.serialize();
     const bubbles = hiddenLayers.has('tmc') ? [] : rows.filter(d =>
         (onlyId == null || d.id === onlyId) && inside(position(d.point))).sort((a, b) => b.size - a.size);
@@ -6302,8 +6380,9 @@ function arrangeSurvey(framed, shrink = false, onlyId = null) {
     };
     if (!hiddenLayers.has('tmc')) for (const d of rows) {
         const p = position(d.point);
-        block(p);
         if (!bubbles.includes(d)) {
+            const badge = p.add(d.badgeOffset || [0, 0]);
+            obstacles.push(box(badge.x - 13, badge.y - 13, 26, 26));
             const origin = p.add(d.offset);
             obstacles.push(box(origin.x - d.size / 2, origin.y - d.size * 252 / 452, d.size, d.size * 478 / 452));
         }
@@ -6319,14 +6398,32 @@ function arrangeSurvey(framed, shrink = false, onlyId = null) {
         if (!framed || exportScale.checked) avoid(document.querySelector('#map .leaflet-control-scale'));
         avoid(document.querySelector('#map .leaflet-control-attribution'));
     }
-    if (onlyId != null && areLabelsVisible) visible.forEach(m => avoid(m.getTooltip()?.getElement()));
-    const targets = [...visible.map(m => position(m.getLatLng())), ...bubbles.map(d => position(d.point))];
-    const crowding = targets.some((p, i) => targets.some((q, j) => j < i && p.distanceTo(q) < 26));
+    // Adding a single diagram must leave manual pin and label layouts intact.
+    if (onlyId != null) for (const m of visible) {
+        avoid(m.getElement());
+        avoid(m.getElement()?.querySelector('.ph-map-pin'));
+        if (areLabelsVisible) avoid(m.getTooltip()?.getElement());
+    }
+    const pins = onlyId == null ? visible : [];
+    for (const m of pins) positionPin(m, [0, 0]);
+    const symbols = bubbles.map(d => {
+        const p = position(d.point);
+        return { d, p, rect: box(p.x - 13, p.y - 13, 26, 26) };
+    });
+    for (const m of pins) {
+        const r = m.getElement().getBoundingClientRect();
+        symbols.push({ m, p: position(m.getLatLng()), rect: box(r.left, r.top, r.width, r.height) });
+    }
+    // Reserve the physical sites while packing the larger diagrams.
+    const crowded = new Set(symbols.filter(s => !fits(s.rect) || obstacles.some(b => overlapArea(s.rect, b)) ||
+        symbols.some(other => s !== other && overlapArea(s.rect, other.rect, 3))));
+    const start = obstacles.length;
+    for (const s of symbols) obstacles.push(s.rect);
     let conflicts = 0, moved = 0;
     function choose(candidates, p, corners = false) {
         let best, score = Infinity, bestOverlap = Infinity;
         for (const c of candidates) {
-            c.rank = Math.hypot(c.x + c.w / 2 - p.x, c.y + c.h / 2 - p.y);
+            c.rank ??= Math.hypot(c.x + c.w / 2 - p.x, c.y + c.h / 2 - p.y);
             if (corners) {
                 c.rank += 2 * (Math.min(c.x - area.left, area.right - c.x - c.w) +
                     Math.min(c.y - area.top, area.bottom - c.y - c.h));
@@ -6334,16 +6431,22 @@ function arrangeSurvey(framed, shrink = false, onlyId = null) {
         }
         candidates.sort((a, b) => a.rank - b.rank);
         for (const c of candidates) {
-            if (c.x < area.left + 5 || c.y < area.top + 5 || c.x + c.w > area.right - 5 || c.y + c.h > area.bottom - 5) continue;
+            if (!fits(c)) continue;
             let overlap = 0;
-            for (const b of obstacles) {
-                const x = Math.min(b.x + b.w, c.x + c.w + 5) - Math.max(b.x, c.x - 5);
-                const y = Math.min(b.y + b.h, c.y + c.h + 5) - Math.max(b.y, c.y - 5);
-                if (x > 0 && y > 0) overlap += x * y;
+            for (const b of obstacles) overlap += overlapArea(c, b);
+            // Prefer a clear leader. In a tight space, keeping the symbols
+            // separate still matters more than keeping the whole line clear.
+            let crossing = 0;
+            if (c.dx != null && !overlap) {
+                const length = Math.hypot(c.dx, c.dy);
+                for (let t = 8; t < length; t += 6) {
+                    const dot = box(p.x + t * c.dx / length - 2, p.y + t * c.dy / length - 2, 4, 4);
+                    if (obstacles.some(b => overlapArea(dot, b, 0))) { crossing = 240; break; }
+                }
             }
-            const cost = overlap * 10000 + c.rank;
+            const cost = overlap * 10000 + crossing + c.rank;
             if (cost < score) { score = cost; best = c; bestOverlap = overlap; }
-            if (!overlap) break;
+            if (!overlap && !crossing) break;
         }
         if (bestOverlap) conflicts++;
         if (best) { obstacles.push(best); moved++; }
@@ -6352,6 +6455,7 @@ function arrangeSurvey(framed, shrink = false, onlyId = null) {
     // Retry at a common, smaller size only when the requested layout
     // cannot fit. Preserve smaller custom sizes and commit a single undo step.
     const fixed = obstacles.length;
+    const crowdedSites = new Set([...crowded].map(s => s.d).filter(Boolean));
     let resized = 0;
     function layout(cap, corners = false) {
         obstacles.length = fixed;
@@ -6360,6 +6464,16 @@ function arrangeSurvey(framed, shrink = false, onlyId = null) {
             const p = position(d.point), w = Math.min(d.size, cap), h = w * 478 / 452, dy = w * 252 / 452;
             const options = [];
             const xMax = area.right - w / 2 - 6, yMax = area.bottom - w / 2 - 6;
+            // A short radial gap can leave no room for a badge and its pin.
+            // Try the four outward positions first, then the full packing grid.
+            if (!corners && crowdedSites.has(d)) {
+                const gap = w / 2 + 76;
+                for (const [x, y] of [[-gap, 0], [gap, 0], [0, -gap], [0, gap]]) {
+                    const c = box(p.x + x - w / 2, p.y + y - dy, w, h);
+                    c.rank = w / 2 + Math.min(c.x - area.left, area.right - c.x - w, c.y - area.top, area.bottom - c.y - h) / 10;
+                    options.push(c);
+                }
+            }
             const step = Math.max(14, Math.round(Math.max(area.width, area.height) / 55));
             for (let col = area.left + w / 2 + 6; col < xMax + step; col += step) {
                 const x = Math.round(Math.min(col, xMax) - p.x);
@@ -6417,21 +6531,67 @@ function arrangeSurvey(framed, shrink = false, onlyId = null) {
             if (d.size !== item.size) resized++;
             Object.assign(d, item);
         });
-        tmc.restore(rows, tmc.links);
     }
+
+    // Replace temporary site reservations with the actual symbol footprints.
+    // Leave room for a dot at each crowded site. Prefer moving a numbered
+    // badge along its diagram's leader, keeping the other symbols close by.
+    obstacles.splice(start, symbols.length);
+    for (const s of symbols) {
+        if (crowded.has(s)) {
+            obstacles.push(box(s.p.x - 4, s.p.y - 4, 8, 8));
+        } else {
+            obstacles.push(s.rect);
+            if (s.d) s.d.badgeOffset = undefined;
+        }
+    }
+    for (const { m, d, rect, p } of crowded) {
+        const options = [];
+        const angle = d ? Math.atan2(d.offset[1], d.offset[0]) : 0;
+        for (let radius = 24; radius <= 192; radius += 12) {
+            for (let i = 0; i < 16; i++) {
+                const theta = angle + i * Math.PI / 8;
+                const dx = Math.round(radius * Math.cos(theta)), dy = Math.round(radius * Math.sin(theta));
+                const option = box(rect.x + dx, rect.y + dy, rect.w, rect.h);
+                option.dx = dx;
+                option.dy = dy;
+                option.rank = radius + (d ? 14 * (1 - Math.cos(theta - angle)) : 0);
+                options.push(option);
+            }
+        }
+        const best = choose(options, p);
+        const offset = best ? [best.dx, best.dy] : [0, 0];
+        if (m) positionPin(m, offset);
+        else d.badgeOffset = offset;
+    }
+    if (bubbles.length) tmc.restore(rows, tmc.links);
     if (onlyId != null) return;
     if (framed ? exportLabels.checked : areLabelsVisible) {
         const hidden = !areLabelsVisible;
         if (hidden) map.getContainer().classList.remove('labels-hidden');
-        for (const m of visible) {
-            const label = m.getTooltip()?.getElement();
-            if (!label) continue;
-            const p = position(m.getLatLng()), r = label.getBoundingClientRect();
+        const labels = pins.map(m => ({ m, r: m.getTooltip()?.getElement()?.getBoundingClientRect(),
+            icon: m.getElement().getBoundingClientRect() })).filter(item => item.r?.width);
+        // Wide names have fewer usable slots. Keep short ones flexible.
+        labels.sort((a, b) => b.r.width - a.r.width);
+        for (const { m, r, icon } of labels) {
+            const p = L.point(icon.left + icon.width / 2, icon.top + icon.height / 2);
             const options = [];
-            for (let ring = 0; ring < 5; ring++) {
-                const gap = 23 + ring * (r.height + 6);
-                for (const x of [p.x + gap, p.x - gap - r.width, p.x - r.width / 2]) {
-                    for (const y of [p.y - r.height / 2, p.y - gap - r.height, p.y + gap]) options.push(box(x, y, r.width, r.height));
+            for (let ring = 0; ring < 7; ring++) {
+                const gap = 7 + ring * (r.height + 7);
+                const rows = [p.y - r.height / 2, icon.top - gap - r.height, icon.bottom + gap];
+                if (!ring) rows.push(p.y, p.y - r.height);
+                for (const x of [icon.right + gap, icon.left - gap - r.width, p.x - r.width / 2]) {
+                    for (const y of rows) {
+                        const left = Math.max(area.left + 6, Math.min(area.right - r.width - 6, x));
+                        const top = Math.max(area.top + 6, Math.min(area.bottom - r.height - 6, y));
+                        const c = box(left, top, r.width, r.height);
+                        // Rank the gap to the near edge so a long name can
+                        // sit beside its own icon instead of over another one.
+                        const dx = Math.max(icon.left - left - r.width, left - icon.right, 0);
+                        const dy = Math.max(icon.top - top - r.height, top - icon.bottom, 0);
+                        c.rank = Math.hypot(dx, dy) + (dy ? 2 : 0);
+                        options.push(c);
+                    }
                 }
             }
             const best = choose(options, p);
@@ -6447,7 +6607,7 @@ function arrangeSurvey(framed, shrink = false, onlyId = null) {
     showToast('จัดแล้ว ' + moved + ' รายการ' + (resized ? ' · ย่อ ' + resized + ' วงให้พอดี' : '') +
         (omitted ? ' · จุดนอกกรอบ ' + omitted + ' จุด' : '') +
         (conflicts ? ' · พื้นที่ไม่พอ ' + conflicts + ' รายการ ลองขยายกรอบหรือย่อวง' : '') +
-        (crowding ? ' · จุดอยู่ชิดกัน ซูมเข้าเพื่อตรวจพิกัด' : ''));
+        (crowded.size ? ' · เส้นชี้พิกัดจริง ซูมเข้าเพื่อตรวจพิกัด' : ''));
 }
 getEl('arrange-map').onclick = () => arrangeSurvey(false);
 getEl('arrange-frame').onclick = () => arrangeSurvey(true, true);

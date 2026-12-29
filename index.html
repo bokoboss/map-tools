@@ -24,7 +24,7 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/regular/style.css">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/fill/style.css">
     <!-- ?v= forces browsers to fetch new files after each release (GitHub Pages caches 10 minutes). Bump on every release. -->
-    <link rel="stylesheet" href="style.css?v=20261229-6">
+    <link rel="stylesheet" href="style.css?v=20261229-7">
 
 </head>
 <body class="overflow-hidden">
@@ -45,7 +45,7 @@
                     <i class="ph ph-corners-out" aria-hidden="true"></i> เต็มจอ
                 </button>
                 <button id="save-frame" type="button" class="export-btn-secondary">จำกรอบ</button>
-                <button id="arrange-frame" title="จัดวงและป้ายให้อยู่ในภาพ ลดขนาดวงเมื่อพื้นที่ไม่พอ" type="button" class="export-btn-secondary">จัดอัตโนมัติ</button>
+                <button id="arrange-frame" title="จัดหมุด วง และป้ายในภาพโดยคงพิกัดจริง ลดขนาดวงเมื่อพื้นที่ไม่พอ" type="button" class="export-btn-secondary">จัดอัตโนมัติ</button>
             </div>
             <button id="export-collapse" type="button" aria-expanded="true" aria-controls="export-settings" class="export-btn-secondary">ย่อแผง</button>
             <button id="export-run-btn" type="button" class="export-btn-primary">ส่งออก PNG</button>
@@ -53,7 +53,7 @@
         </div>
         <div id="export-settings">
             <div id="export-layout">
-                <span>จัดวงและป้ายเฉพาะภาพนี้</span>
+                <span>จัดหมุด วง และป้ายเฉพาะภาพนี้</span>
                 <button type="button" class="export-btn-secondary" id="apply-layout">ใช้กับแผนที่หลัก</button>
             </div>
             <div class="export-format">
@@ -125,7 +125,7 @@
         <button id="basemap-dismiss" aria-label="ปิดคำเตือนแผนที่">×</button>
     </aside>
     <dialog id="crop-warning" class="decision" aria-labelledby="crop-title">
-        <h3 id="crop-title">มีวงหรือป้ายชื่อไม่ครบในกรอบ</h3>
+        <h3 id="crop-title">มีหมุด วง หรือป้ายแสดงไม่ครบในกรอบ</h3>
         <p id="crop-context"></p>
         <ul id="crop-items"></ul>
         <form method="dialog">
@@ -300,7 +300,7 @@
             <div class="work-actions">
                 <button id="view-add" class="primary">จำหน้าจอ</button>
                 <button id="view-frame">จัดกรอบกระดาษ</button>
-                <button id="arrange-map">จัดวงและป้ายอัตโนมัติ</button>
+                <button id="arrange-map">จัดหมุด วง และป้ายอัตโนมัติ</button>
             </div>
             <div id="view-list"></div>
             <details class="work-box" open>
@@ -351,7 +351,7 @@
             <div id="survey-layers"></div>
             <label class="survey-line"><input type="checkbox" id="lock-pins"> ล็อกการลากหมุดทุกประเภท</label>
             <label class="survey-line"><input type="checkbox" id="move-labels"> ลากป้ายชื่อแยกจากหมุด</label>
-            <button id="reset-labels">คืนตำแหน่งป้ายชื่อทั้งหมด</button>
+            <button id="reset-labels">คืนตำแหน่งหมุดและป้ายทั้งหมด</button>
         </section>
         <section id="survey-analysis" hidden>
             <div id="analysis-body">
@@ -853,7 +853,7 @@
          (The former leaflet-geometryutil@0.10.1/dist/... URL does not exist and always returned 404.) -->
 
     <!-- Link to your custom JS file. 'defer' makes it run after the HTML is parsed. -->
-    <script src="script.js?v=20261229-6" defer></script>
+    <script src="script.js?v=20261229-7" defer></script>
 
 </body>
 </html>
