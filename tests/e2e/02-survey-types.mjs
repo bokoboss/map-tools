@@ -1,4 +1,4 @@
-import { clickTool } from './toolbar.mjs';
+import { clickTool, exportOriginalFrame } from './toolbar.mjs';
 import { chromium } from 'playwright';
 const OUT = process.env.OUT_DIR;
 const BASE = process.env.BASE_URL;
@@ -63,7 +63,9 @@ await p.setInputFiles('#file-input', OUT + '/survey.json'); await p.waitForTimeo
 await tool('#toggle-labels-btn'); await tool('#toggle-labels-btn');
 await p.evaluate(() => map.fitBounds(L.latLngBounds(markers.map(m => m.getLatLng())), { padding: [80, 80] }));
 await p.waitForTimeout(1500);
-const [png] = await Promise.all([p.waitForEvent('download', { timeout: 30000 }), (async()=>{await tool('#export-image-btn'); await p.selectOption('#export-paper','screen'); await p.click('#export-run-btn');})()]);
+await tool('#export-image-btn');
+await p.selectOption('#export-paper', 'screen');
+const [png] = await Promise.all([p.waitForEvent('download', { timeout: 30000 }), exportOriginalFrame(p)]);
 await png.saveAs(OUT + '/survey-export.png');
 check('no page errors', errs.length === 0, errs.join(' | '));
 console.log(out.join('\n')); if (out.some(l => l.startsWith('FAIL'))) process.exitCode = 1; await b.close();

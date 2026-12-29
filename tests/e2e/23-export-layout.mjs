@@ -92,7 +92,10 @@ try {
     await choose('edit');
     assert.ok(await page.isVisible('#export-panel'));
     await page.uncheck('#export-labels');
-    assert.doesNotMatch(await warning(), /MB-01/);
+    const withoutLabels = await warning();
+    assert.doesNotMatch(withoutLabels, /ป้าย MB-01/);
+    assert.match(withoutLabels, /หมุด MB-01/);
+    assert.match(withoutLabels, /เลข TMC 01/);
     await page.keyboard.press('Escape');
     await page.waitForSelector('#crop-warning', { state: 'hidden' });
     assert.ok(await page.isVisible('#export-panel'));
@@ -165,6 +168,9 @@ try {
     await click('save-frame');
     const saved = await main();
     assert.equal(saved.survey.views[0].bubbles[0].size, 150);
+    assert.equal(saved.survey.views[0].bubbles[0].positionLocked, true);
+    assert.equal(saved.survey.views[0].labelsAt[0].labelLocked, true);
+    assert.deepEqual(saved.survey.views[0].layout, { autoZoom: true, lockManual: true });
     assert.deepEqual(saved.survey.views[0].labelsAt[0].offset, moved.label);
     assert.deepEqual(saved.survey.views[0].labelsAt[0].pinOffset, moved.pin);
     assert.deepEqual(saved.survey.tmc, reloaded.survey.tmc);

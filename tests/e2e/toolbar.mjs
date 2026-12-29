@@ -1,5 +1,5 @@
 // Exercise the same menus as users, including hidden controls on small screens.
-// The CSV fixtures deliberately keep their original camera and label offsets.
+// These fixtures deliberately keep the original camera and label offsets.
 export async function exportOriginalFrame(page) {
     await page.click('#export-run-btn');
     await page.waitForFunction(() => document.querySelector('#crop-warning[open], body.exporting, #export-panel.hidden'));

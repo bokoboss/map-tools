@@ -1,4 +1,4 @@
-import { clickTool } from './toolbar.mjs';
+import { clickTool, exportOriginalFrame } from './toolbar.mjs';
 import { chromium } from 'playwright';
 const OUT = process.env.OUT_DIR;
 const BASE = process.env.BASE_URL;
@@ -75,7 +75,9 @@ check('undo rename', await p.evaluate(() => markers[1].labelText) === 'แยก
 
 // export while quick mode active
 await tool('#quick-pin-btn');
-const [png] = await Promise.all([p.waitForEvent('download', { timeout: 30000 }), (async()=>{await tool('#export-image-btn'); await p.selectOption('#export-paper','screen'); await p.click('#export-run-btn');})()]);
+await tool('#export-image-btn');
+await p.selectOption('#export-paper', 'screen');
+const [png] = await Promise.all([p.waitForEvent('download', { timeout: 30000 }), exportOriginalFrame(p)]);
 await png.saveAs(OUT + '/quick-export.png');
 check('png export in quick mode', png.suggestedFilename() === 'map-capture.png');
 check('no page errors', errs.length === 0, errs.join(' | '));

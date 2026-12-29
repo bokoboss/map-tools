@@ -239,6 +239,7 @@ function createPopupContent(marker) {
     </div>`;
 }
 function clearPinActions(marker) {
+    scheduleLabelLinks();
     marker.getElement()?.classList.remove('pin-active');
     marker.getTooltip()?.getElement()?.classList.remove('pin-active-label');
     if (activePin !== marker) return;
@@ -281,6 +282,7 @@ function showPinActions(marker) {
     activePin = marker;
     marker.getElement()?.classList.add('pin-active');
     marker.getTooltip()?.getElement()?.classList.add('pin-active-label');
+    scheduleLabelLinks();
     const popup = marker.getPopup();
     popup.getElement().onclick = pinAction;
     popup.getElement().ondblclick = pinAction;
@@ -401,6 +403,7 @@ function refreshMarkerLabel(marker) {
 
 function applyLabelVisibility() {
     map.getContainer().classList.toggle('labels-hidden', !areLabelsVisible);
+    scheduleLabelLinks();
     toggleLabelsIcon.innerHTML = areLabelsVisible
         ? `<path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /><path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />`
         : `<path stroke-linecap="round" stroke-linejoin="round" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />`;
@@ -1029,6 +1032,7 @@ function createMarkerFromData(data) {
     newMarker.code = pointType === 'general' ? '' : String(data.code || '');
     newMarker.radii = data.radii || [];
     newMarker.labelOffset = pixelOffset(data.labelOffset);
+    newMarker.labelLocked = !!newMarker.labelOffset && data.labelLocked === true;
     newMarker.pinOffset = pixelOffset(data.pinOffset);
     newMarker.on('tooltipopen', event => enableLabelDrag(newMarker, event.tooltip));
     newMarker.on('add', () => {
@@ -1154,6 +1158,7 @@ function serializeProject() {
         app: 'map-tools-classic',
         version: PROJECT_FORMAT_VERSION,
         survey: { hidden: exportLayout?.hidden ?? [...hiddenLayers], locked: pinsLocked, flows, period: flowPeriod.value, mode: flowMode.value,
+            layout: { ...mapLayout },
             roads: [...flowRoads], tmc: exportLayout?.rows ?? tmc.serialize(), ...(tmcColors && { tmcColors }), ...study.serialize() },
         savedAt: new Date().toISOString(),
         view: { center: latLngPlain(map.getCenter()), zoom: map.getZoom() },
@@ -1163,6 +1168,7 @@ function serializeProject() {
             pointType: marker.pointType || 'general',
             code: marker.code || '',
             labelOffset: marker.labelOffset,
+            ...(marker.labelLocked && { labelLocked: true }),
             pinOffset: marker.pinOffset,
             latlng: latLngPlain(marker.getLatLng()),
             radii: marker.radii
@@ -1252,6 +1258,7 @@ function loadProject(data, { fitView = false } = {}) {
                 pointType: normalizeType(markerData.pointType),
                 code: String(markerData.code ?? ''),
                 labelOffset: markerData.labelOffset,
+                labelLocked: markerData.labelLocked,
                 pinOffset: markerData.pinOffset,
                 latlng: markerData.latlng,
                 radii: Array.isArray(markerData.radii)
@@ -1277,6 +1284,7 @@ function loadProject(data, { fitView = false } = {}) {
         drawnItems.eachLayer(l => { if (l.getBounds) bounds.extend(l.getBounds()); else if (l.getLatLng) bounds.extend(l.getLatLng()); });
         if (bounds.isValid()) map.fitBounds(bounds, { padding: [40, 40], maxZoom: 17, animate: false });
     }
+    cancelAnimationFrame(zoomLayoutFrame);
 }
 
 // File imports and browser recovery share the same boundary. Internal undo
@@ -1593,6 +1601,32 @@ function layoutExportFrame() {
 // The renderer edits a private set of bubble, symbol and tooltip offsets.
 // History, project files and autosave continue to read the main layout.
 let exportLayout = null;
+// An untouched map keeps its layout until the first full arrangement.
+// Explicitly switching zoom layout off overrides that initial opt-in.
+function layoutOptions(value) {
+    return { autoZoom: typeof value?.autoZoom === 'boolean' ? value.autoZoom : null, lockManual: value?.lockManual !== false };
+}
+let mapLayout = layoutOptions();
+const activeLayout = () => exportLayout?.options ?? mapLayout;
+function syncLayoutOptions() {
+    for (const scope of ['map', 'frame']) {
+        const options = scope === 'map' ? mapLayout : activeLayout();
+        getEl(scope + '-auto-zoom').checked = !!options.autoZoom;
+        getEl(scope + '-lock-manual').checked = options.lockManual;
+    }
+}
+for (const scope of ['map', 'frame']) {
+    getEl(scope + '-auto-zoom').onchange = e => { activeLayout().autoZoom = e.target.checked; };
+    getEl(scope + '-lock-manual').onchange = e => { activeLayout().lockManual = e.target.checked; };
+}
+function labelLockedFor(marker) {
+    return exportLayout ? exportLayout.lockedLabels.has(marker) : marker.labelLocked;
+}
+function setLabelLock(marker, locked) {
+    if (!exportLayout) marker.labelLocked = locked;
+    else if (locked) exportLayout.lockedLabels.add(marker);
+    else exportLayout.lockedLabels.delete(marker);
+}
 function pixelOffset(pair) {
     if (Array.isArray(pair) && pair.length === 2 && pair.every(n => Number.isFinite(n) && Math.abs(n) <= 20000)) {
         return pair.slice();
@@ -1613,6 +1647,7 @@ function pinLink(x, y) {
 function renderPin(marker) {
     const el = marker.getElement();
     if (!el) return;
+    scheduleLabelLinks();
     const offset = pinOffsetFor(marker), [x, y] = offset || [0, 0];
     const [ax, ay] = marker.options.icon.options.iconAnchor;
     el.style.marginLeft = (x - ax) + 'px';
@@ -1645,6 +1680,60 @@ function stylePinLabel(marker, tooltip) {
 function labelOffsetFor(marker) {
     return exportLayout ? exportLayout.offsets.get(marker) : marker.labelOffset;
 }
+
+// A separate line runs from the displayed icon to a distant label. Both
+// ends are measured after Leaflet has updated the tooltip and its margins.
+let labelLinkFrame;
+function labelLeader(icon, left, top, width, height) {
+    const x = icon.left + icon.width / 2, y = icon.top + icon.height / 2;
+    const dx = Math.max(left, Math.min(x, left + width)) - x;
+    const dy = Math.max(top, Math.min(y, top + height)) - y;
+    const t = Math.min(icon.width / (2 * Math.abs(dx)), icon.height / (2 * Math.abs(dy)));
+    if (t < 1 && (1 - t) * Math.hypot(dx, dy) > 14) {
+        return { x1: x + t * dx, y1: y + t * dy, x2: x + dx, y2: y + dy };
+    }
+}
+function scheduleLabelLinks() {
+    labelLinkFrame ??= requestAnimationFrame(refreshLabelLinks);
+}
+function refreshLabelLinks() {
+    cancelAnimationFrame(labelLinkFrame);
+    labelLinkFrame = null;
+    const changes = [];
+    for (const m of markers) {
+        const el = m.getElement();
+        if (!el) continue;
+        const old = el.querySelector('.label-link');
+        if (!old && !labelOffsetFor(m) && !pinOffsetFor(m)) continue;
+        const label = m.getTooltip()?.getElement()?.getBoundingClientRect();
+        let markup = '';
+        if (label?.width) {
+            const base = el.getBoundingClientRect();
+            const tall = el.querySelector('.ph-map-pin')?.getBoundingClientRect();
+            const icon = tall?.width ? tall : base;
+            const line = labelLeader(icon, label.left, label.top, label.width, label.height);
+            if (line) {
+                const { x1, y1, x2, y2 } = line;
+                const left = Math.min(x1, x2) - 3, top = Math.min(y1, y2) - 3;
+                const w = Math.abs(x2 - x1) + 6, h = Math.abs(y2 - y1) + 6;
+                const path = `M${x1 - left} ${y1 - top}L${x2 - left} ${y2 - top}`;
+                markup = `<div class="label-link" aria-hidden="true" style="left:${left - base.left}px;top:${top - base.top}px">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" stroke-linecap="round">
+                    <path d="${path}" stroke="white" stroke-width="3.5"/>
+                    <path d="${path}" stroke="#244961" stroke-width="1.4"/></svg></div>`;
+            }
+        }
+        if (old || markup) changes.push({ el, old, markup });
+    }
+    for (const { el, old, markup } of changes) {
+        old?.remove();
+        if (markup) el.insertAdjacentHTML('beforeend', markup);
+    }
+}
+map.on('moveend', scheduleLabelLinks);
+document.fonts.addEventListener('loadingdone', scheduleLabelLinks);
+exportLabels.addEventListener('change', scheduleLabelLinks);
+
 function positionLabel(marker, offset) {
     if (exportLayout) exportLayout.offsets.set(marker, offset);
     else if (offset) marker.labelOffset = offset;
@@ -1653,13 +1742,16 @@ function positionLabel(marker, offset) {
     if (tooltip) {
         tooltip.options.offset = offset || [0, 0];
         tooltip.update();
+        scheduleLabelLinks();
     }
 }
 function beginExportLayout() {
     if (exportLayout || study.busy) return;
     const rows = tmc.serialize();
     exportLayout = { rows, offsets: new Map(markers.map(m => [m, m.labelOffset])), pins: new Map(markers.map(m => [m, m.pinOffset])),
+        options: { ...mapLayout }, lockedLabels: new Set(markers.filter(m => m.labelLocked)),
         hidden: [...hiddenLayers], legend: legendVisible, labels: areLabelsVisible };
+    syncLayoutOptions();
     tmc.restore(rows, tmc.links);
     markers.forEach(m => m.dragging?.disable());
 }
@@ -1667,7 +1759,10 @@ getEl('apply-layout').onclick = () => {
     if (!exportLayout || study.busy) return;
     // Later adjustments still belong only to this preview.
     exportLayout.rows = tmc.serialize().map(d => ({ ...d, offset: d.offset.slice() }));
+    mapLayout = { ...exportLayout.options };
+    syncLayoutOptions();
     for (const [marker, offset] of exportLayout.offsets) {
+        marker.labelLocked = labelLockedFor(marker);
         marker.pinOffset = exportLayout.pins.get(marker)?.slice();
         if (offset) marker.labelOffset = offset.slice();
         else delete marker.labelOffset;
@@ -1689,6 +1784,7 @@ function openExportPanel() {
     getEl('export-layout').hidden = !tmc.count && !markers.length;
     exportPanel.classList.remove('hidden');
     document.body.classList.add('export-framing');
+    scheduleLabelLinks();
     observeExportLegend.observe(legendControl.getContainer(), { childList: true });
     layoutExportFrame();
 }
@@ -1705,6 +1801,7 @@ function closeExportPanel() {
     if (exportLayout) {
         const main = exportLayout;
         exportLayout = null;
+        syncLayoutOptions();
         tmc.restore(main.rows, tmc.links);
         restoreLayers(main);
         legendVisible = main.legend;
@@ -1887,26 +1984,68 @@ function inArea(area, point) {
 
 // Measure the rendered elements, not only the geographic anchors. A name
 // above a circle and Leaflet's offset label both extend beyond the pin.
-function clippedItems() {
+function clippedItems(visible = []) {
     const area = exportArea(), issues = [];
-    function check(point, element, name) {
+    const kindName = { bubble: 'วง TMC', badge: 'เลข TMC', round: 'หมุด', pin: 'หมุด', label: 'ป้าย' };
+    function check(point, element, name, kind) {
         if (!inArea(area, map.latLngToContainerPoint(point))) return;
         const r = element?.getBoundingClientRect();
         if (!r?.width || !r.height || r.right <= area.left || r.left >= area.right ||
-            r.bottom <= area.top || r.top >= area.bottom) issues.push(name + ' · ไม่อยู่ในภาพ');
-        else if (r.left < area.left || r.top < area.top || r.right > area.right || r.bottom > area.bottom) {
+            r.bottom <= area.top || r.top >= area.bottom) {
+            issues.push(name + ' · ไม่อยู่ในภาพ');
+            return;
+        }
+        if (r.left < area.left || r.top < area.top || r.right > area.right || r.bottom > area.bottom) {
             issues.push(name + ' · ถูกตัด');
         }
+        // The corners of a TMC drawing are transparent. Count its caption
+        // and disc as one object, even when both touch the same label.
+        const disc = rect => ({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, radius: rect.width / 2 });
+        const parts = kind === 'bubble' ? [
+            disc(element.querySelector('.tmc-art > svg > circle').getBoundingClientRect()),
+            element.querySelector('.tmc-art > svg > rect').getBoundingClientRect()
+        ] : [kind === 'badge' || kind === 'round' ? disc(r) : r];
+        visible.push({ name, r, parts, kind: kindName[kind] });
     }
     if (!hiddenLayers.has('tmc')) tmc.checkBounds(check);
     for (const m of markers) {
         if (!map.hasLayer(m)) continue;
-        if (pinOffsetFor(m)) check(m.getLatLng(), m.getElement(), 'หมุด ' + (displayName(m) || SURVEY_TYPES[m.pointType].label));
+        check(m.getLatLng(), m.getElement(), 'หมุด ' + (displayName(m) || SURVEY_TYPES[m.pointType].label),
+            m.pointType.startsWith('tmc_') ? 'round' : 'pin');
         if (exportLabels.checked && (m.code || m.labelText)) {
-            check(m.getLatLng(), m.getTooltip()?.getElement(), 'ป้าย ' + displayName(m));
+            check(m.getLatLng(), m.getTooltip()?.getElement(), 'ป้าย ' + displayName(m), 'label');
         }
     }
     return issues;
+}
+
+function exportIssues() {
+    const items = [], clipped = clippedItems(items), pairs = [];
+    const categories = new Map();
+    let count = 0;
+    function intersects(a, b) {
+        if (a.radius && b.radius) return Math.hypot(a.x - b.x, a.y - b.y) < a.radius + b.radius;
+        if (b.radius) return intersects(b, a);
+        if (a.radius) return Math.hypot(Math.max(b.left - a.x, a.x - b.right, 0),
+            Math.max(b.top - a.y, a.y - b.bottom, 0)) < a.radius;
+        return a.right > b.left && a.bottom > b.top && a.left < b.right && a.top < b.bottom;
+    }
+    items.sort((a, b) => a.r.left - b.r.left);
+    for (let i = 0; i < items.length; i++) {
+        const a = items[i];
+        for (let j = i + 1; j < items.length && items[j].r.left < a.r.right; j++) {
+            const b = items[j];
+            if (a.r.bottom <= b.r.top || a.r.top >= b.r.bottom) continue;
+            if (!a.parts.some(x => b.parts.some(y => intersects(x, y)))) continue;
+            count++;
+            const category = [a.kind, b.kind].sort().join(' กับ ');
+            categories.set(category, (categories.get(category) || 0) + 1);
+            if (pairs.length < 40) pairs.push(a.name + ' ซ้อนกับ ' + b.name);
+        }
+    }
+    if (count > pairs.length) pairs.push('และอีก ' + (count - pairs.length) + ' คู่');
+    const summary = [...categories].sort((a, b) => b[1] - a[1]).map(([kind, n]) => kind + ' ' + n + ' คู่').join(' · ');
+    return { clipped, pairs, count, summary };
 }
 
 async function checkExportFrame(batch) {
@@ -1916,12 +2055,18 @@ async function checkExportFrame(batch) {
     for (;;) {
         if (exportPanel.classList.contains('hidden') || getEl('export-run-btn').disabled) return false;
         layoutExportFrame();
-        const issues = clippedItems();
-        if (!issues.length) return true;
+        const { clipped, pairs, count, summary } = exportIssues();
+        if (!clipped.length && !count) return true;
+        getEl('crop-title').textContent = [count && 'ซ้อนกัน ' + count + ' คู่',
+            clipped.length && 'แสดงไม่ครบ ' + clipped.length + ' รายการ'].filter(Boolean).join(' · ');
+        getEl('crop-summary').hidden = count < 2;
+        getEl('crop-summary').textContent = summary;
+        const locked = activeLayout().lockManual && (markers.some(labelLockedFor) || tmc.serialize().some(d => d.positionLocked));
         getEl('crop-context').textContent = (batch ? getEl('batch-status').textContent + ' · ' : '') +
-            (fitted ? 'จัดแล้วแต่พื้นที่ยังไม่พอ' : 'จัดให้พอดีแล้วระบบจะตรวจซ้ำก่อนส่งออก') +
+            (fitted ? 'จัดแล้วแต่พื้นที่ยังไม่พอ ลองซูมเข้าหรือขยับป้ายและวง' : 'เมื่อจัดอัตโนมัติ ระบบจะตรวจซ้ำก่อนส่งออก') +
+            (locked ? ' · ล็อกตำแหน่งที่ลากเองอยู่' : '') +
             (batch ? ' · กลับไปแก้จะหยุดทั้งชุด' : '');
-        getEl('crop-items').replaceChildren(...issues.map(text => {
+        getEl('crop-items').replaceChildren(...[...clipped, ...pairs].map(text => {
             const li = document.createElement('li');
             li.textContent = text;
             return li;
@@ -1934,6 +2079,38 @@ async function checkExportFrame(batch) {
         arrangeSurvey(true, true);
         fitted = true;
     }
+}
+
+// Both PNG renderers derive print density from the screen. Set the selected
+// paper density without decoding or recompressing the image data.
+// https://www.w3.org/TR/png-3/#11pHYs
+async function paperPng(blob, dpi) {
+    const chunk = new Uint8Array(21);
+    const data = new DataView(chunk.buffer);
+    data.setUint32(0, 9);
+    chunk.set([0x70, 0x48, 0x59, 0x73], 4); // pHYs
+    const perMetre = Math.round(dpi / 0.0254);
+    data.setUint32(8, perMetre);
+    data.setUint32(12, perMetre);
+    chunk[16] = 1;
+    let crc = 0xffffffff;
+    for (const byte of chunk.subarray(4, 17)) {
+        crc ^= byte;
+        for (let i = 0; i < 8; i++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+    }
+    data.setUint32(17, ~crc);
+    // Replace an existing pHYs, or insert one before the first IDAT.
+    let offset = 8;
+    while (offset + 12 <= blob.size) {
+        const header = new DataView(await blob.slice(offset, offset + 8).arrayBuffer());
+        const type = String.fromCharCode(...new Uint8Array(header.buffer, 4));
+        const next = offset + 12 + header.getUint32(0);
+        if (type === 'pHYs' || type === 'IDAT') {
+            return new Blob([blob.slice(0, offset), chunk, blob.slice(type === 'pHYs' ? next : offset)], { type: 'image/png' });
+        }
+        offset = next;
+    }
+    throw Error('อ่านข้อมูลภาพ PNG ไม่ได้');
 }
 
 async function runExport(batch = false) {
@@ -1999,6 +2176,7 @@ async function runExport(batch = false) {
             refreshBasemapWarning();
             return;
         }
+        refreshLabelLinks();
         let blob = null;
         // Both renderers floor CSS dimensions multiplied by scale. Match the
         // requested PNG exactly even for fractional ratios and rounded frames.
@@ -2017,6 +2195,7 @@ async function runExport(batch = false) {
             blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
         }
         if (!blob) throw new Error('สร้างภาพไม่ได้');
+        if (target?.dpi) blob = await paperPng(blob, target.dpi);
         if (batch) return blob;
         downloadBlob(blob, fileName);
         if (target) showToast(`ส่งออกแล้ว ${target.w} × ${target.h} px`);
@@ -3172,6 +3351,7 @@ function keepClearOfPanel(panel, latlng) {
 }
 
 function syncInspector() {
+    scheduleLabelLinks();
     const panel = openInspector();
     if (inspectorHighlight && inspectorHighlight._icon) inspectorHighlight._icon.classList.remove('is-editing');
     inspectorHighlight = null;
@@ -3322,6 +3502,7 @@ getEl('move-labels').onchange = event => {
 };
 getEl('reset-labels').onclick = () => {
     for (const marker of markers) {
+        setLabelLock(marker, false);
         positionPin(marker, undefined);
         positionLabel(marker, undefined);
     }
@@ -3332,6 +3513,7 @@ getEl('reset-labels').onclick = () => {
 function enableLabelDrag(marker, tooltip) {
     const el = tooltip.getElement();
     if (!el) return;
+    scheduleLabelLinks();
     stylePinLabel(marker, tooltip);
     if (el.onpointerdown) return;
     L.DomEvent.disableClickPropagation(el);
@@ -3343,6 +3525,7 @@ function enableLabelDrag(marker, tooltip) {
         el.setPointerCapture(event.pointerId);
         el.onpointermove = move => {
             if (session !== exportLayout) return;
+            if (move.clientX !== event.clientX || move.clientY !== event.clientY) setLabelLock(marker, true);
             positionLabel(marker, [x + move.clientX - event.clientX, y + move.clientY - event.clientY]);
         };
         el.onlostpointercapture = () => {
@@ -3485,6 +3668,8 @@ function setTraffic(rows, period, mode = 'roads') {
 }
 
 function resetSurveyState() {
+    mapLayout = layoutOptions();
+    syncLayoutOptions();
     study.restore({});
     tmc.restoreColors();
     tmc.restore([]);
@@ -3498,6 +3683,8 @@ function resetSurveyState() {
 
 function restoreSurveyState(state) {
     if (!state) return;
+    mapLayout = layoutOptions(state.layout);
+    syncLayoutOptions();
     tmc.restoreColors(state.tmcColors);
     tmc.restore(state.tmc, state.links);
     restoreLayers(state);
@@ -4005,7 +4192,7 @@ getEl('coord-center').addEventListener('click', () => {
         for (const m of project.markers) {
             add('Point', position(m.latlng), {
                 code: m.code, name: m.labelText, pointType: m.pointType, color: m.markerColor, radii: m.radii,
-                labelOffset: m.labelOffset, pinOffset: m.pinOffset
+                labelOffset: m.labelOffset, pinOffset: m.pinOffset, ...(m.labelLocked && { labelLocked: true })
             });
         }
         for (const shape of project.shapes) {
@@ -4080,7 +4267,7 @@ getEl('coord-center').addEventListener('click', () => {
                     const radii = Array.isArray(p.radii) ? p.radii.filter(r => Number.isFinite(r?.distance) && r.distance > 0)
                         .map((r, id) => ({ id: id + 1, distance: r.distance, color: safeColor(r.color) })) : [];
                     pins.push({ code, pointType, duplicate, latlng, labelText: labelText || (pointType === 'general' ? code : ''),
-                        markerColor: SURVEY_TYPES[pointType].color || color, radii, labelOffset: p.labelOffset, pinOffset: p.pinOffset });
+                        markerColor: SURVEY_TYPES[pointType].color || color, radii, labelOffset: p.labelOffset, pinOffset: p.pinOffset, labelLocked: p.labelLocked });
                 }
             } else if (type === 'LineString' && p.mapTools === 'arrow') {
                 shapes.push({ kind: 'arrow', latlngs: L.GeoJSON.coordsToLatLngs(coordinates), color });
@@ -4599,6 +4786,7 @@ const tmc = (() => {
         return {
             id, point: latLngPlain(point), name: String(row.name ?? '').slice(0, 48),
             offset: pixelOffset(offset) || [210, -100],
+            ...(row.positionLocked === true && { positionLocked: true }),
             ...(badgeOffset && { badgeOffset }),
             angle: Number.isInteger(angle) && Math.abs(angle) <= angleLimit(geometry) ? angle : 0,
             size: Number.isInteger(size) && size >= 120 && size <= 720 ? size : 320,
@@ -5109,6 +5297,7 @@ const tmc = (() => {
         bubble.on('drag', () => { target.getElement().innerHTML = leader(data, movedOffset()); });
         bubble.on('dragend', () => {
             data.offset = keepClear(data, movedOffset());
+            data.positionLocked = true;
             // Replacing the icon here resets Leaflet's drag flag and opens the editor on drop.
             const anchor = iconAnchor(data);
             bubble.options.icon.options.iconAnchor = anchor;
@@ -5858,8 +6047,8 @@ const tmc = (() => {
         get links() { return links; },
         checkBounds(check) {
             for (const { data, bubble, target } of records.values()) {
-                check(data.point, bubble.getElement(), 'TMC ' + number(data.id) + (data.name ? ' ' + data.name : ''));
-                if (data.badgeOffset) check(data.point, target.getElement()?.querySelector('svg > circle'), 'เลข TMC ' + number(data.id));
+                check(data.point, bubble.getElement(), 'TMC ' + number(data.id) + (data.name ? ' ' + data.name : ''), 'bubble');
+                check(data.point, target.getElement()?.querySelector('svg > circle'), 'เลข TMC ' + number(data.id), 'badge');
             }
         },
         serialize: () => Array.from(records.values(), record => record.data),
@@ -6143,11 +6332,13 @@ const study = (() => {
             ...(framed && exportSettings.hidden && { compact: true }),
             legend: framed ? exportLegend.checked : legendVisible, labels: framed ? exportLabels.checked : areLabelsVisible,
             north: exportNorth.checked, scale: exportScale.checked, expanded: reportTemplate.open,
-            bubbles: tmc.serialize().map(({ id, point, offset, badgeOffset, size }) =>
-                ({ id, point, offset, size, ...(badgeOffset && { badgeOffset }) })),
+            layout: { ...activeLayout() },
+            bubbles: tmc.serialize().map(({ id, point, offset, badgeOffset, size, positionLocked }) =>
+                ({ id, point, offset, size, ...(badgeOffset && { badgeOffset }), ...(positionLocked && { positionLocked }) })),
             labelsAt: markers.map(m => {
                 const offset = labelOffsetFor(m), pinOffset = pinOffsetFor(m);
-                return { key: pinKey(m), ...(pinOffset && { pinOffset }), ...(offset && { offset }) };
+                return { key: pinKey(m), ...(pinOffset && { pinOffset }), ...(offset && { offset }),
+                    ...(labelLockedFor(m) && { labelLocked: true }) };
             }) };
     }
     function saveView(framed) {
@@ -6192,9 +6383,12 @@ const study = (() => {
             if (!item) continue;
             positionPin(marker, pixelOffset(item.pinOffset));
             positionLabel(marker, pixelOffset(item.offset));
+            setLabelLock(marker, !!labelOffsetFor(marker) && item.labelLocked === true);
         }
     }
     function showLayers(view) {
+        Object.assign(activeLayout(), layoutOptions(view.layout));
+        syncLayoutOptions();
         restoreLayers(view);
         legendVisible = !!view.legend;
         toggleLegendBtn.setAttribute('aria-pressed', String(legendVisible));
@@ -6213,12 +6407,14 @@ const study = (() => {
         const rows = tmc.serialize().map(row => {
             const layout = offsets.get(row.id);
             const same = layout && row.point.lat === layout.point.lat && row.point.lng === layout.point.lng;
-            return { ...row, ...(same ? { size: layout.size, offset: layout.offset, badgeOffset: layout.badgeOffset } : {}), period: time || row.period };
+            return { ...row, ...(same ? { size: layout.size, offset: layout.offset, badgeOffset: layout.badgeOffset,
+                positionLocked: layout.positionLocked } : {}), period: time || row.period };
         });
         tmc.restore(rows, tmc.links);
         showLayers(view);
         applyControls(view);
         map.setView(view.center, view.zoom, { reset: true, animate: false });
+        cancelAnimationFrame(zoomLayoutFrame);
         if (framed) {
             openExportPanel();
             if (view.paper !== 'screen') {
@@ -6353,10 +6549,31 @@ const study = (() => {
         hasData: () => !!planOverlay.data || !!views.length || scenarios.size > 1 || active !== initial };
 })();
 
+// Wait until Leaflet has placed every overlay. Loading a project or a named
+// view cancels this callback so its saved offsets are restored verbatim.
+let zoomLayoutFrame;
+map.on('zoomend', () => {
+    cancelAnimationFrame(zoomLayoutFrame);
+    const options = activeLayout();
+    if (!options.autoZoom || study.busy || document.body.classList.contains('exporting')) return;
+    zoomLayoutFrame = requestAnimationFrame(() => {
+        if (options !== activeLayout() || !options.autoZoom || study.busy || tmc.placing || activeDrawHandler ||
+            isAddingText || routingActive() || openInspector() || document.querySelector('dialog[open]') ||
+            document.body.classList.contains('exporting') || (exportLayout && getEl('arrange-frame').disabled)) return;
+        arrangeSurvey(!!exportLayout, !!exportLayout, null, true);
+    });
+});
+
 // Screen-space layout. Only change offsets of features anchored in this
 // frame. Prefer a free rectangle, then the least overlap, then short leaders.
-function arrangeSurvey(framed, shrink = false, onlyId = null) {
-    if (!framed) closeSurveyTools();
+function arrangeSurvey(framed, shrink = false, onlyId = null, onZoom = false) {
+    cancelAnimationFrame(zoomLayoutFrame);
+    if (!framed && !onZoom) closeSurveyTools();
+    const prefs = activeLayout();
+    if (onlyId == null && prefs.autoZoom == null) {
+        prefs.autoZoom = true;
+        syncLayoutOptions();
+    }
     const paper = framed && exportPaper.value !== 'screen';
     const area = framed ? exportArea() : map.getContainer().getBoundingClientRect();
     const box = (x, y, w, h) => ({ x, y, w, h });
@@ -6372,17 +6589,20 @@ function arrangeSurvey(framed, shrink = false, onlyId = null) {
     const position = p => map.latLngToContainerPoint(p);
     const visible = markers.filter(m => map.hasLayer(m) && inside(position(m.getLatLng())));
     const rows = tmc.serialize();
-    const bubbles = hiddenLayers.has('tmc') ? [] : rows.filter(d =>
+    const targets = hiddenLayers.has('tmc') ? [] : rows.filter(d =>
         (onlyId == null || d.id === onlyId) && inside(position(d.point))).sort((a, b) => b.size - a.size);
+    const bubbles = targets.filter(d => !prefs.lockManual || !d.positionLocked);
     const avoid = el => {
         const r = el?.getBoundingClientRect();
         if (r?.width && r.height) obstacles.push(box(r.left, r.top, r.width, r.height));
     };
     if (!hiddenLayers.has('tmc')) for (const d of rows) {
         const p = position(d.point);
-        if (!bubbles.includes(d)) {
+        if (!targets.includes(d)) {
             const badge = p.add(d.badgeOffset || [0, 0]);
             obstacles.push(box(badge.x - 13, badge.y - 13, 26, 26));
+        }
+        if (!bubbles.includes(d)) {
             const origin = p.add(d.offset);
             obstacles.push(box(origin.x - d.size / 2, origin.y - d.size * 252 / 452, d.size, d.size * 478 / 452));
         }
@@ -6405,8 +6625,24 @@ function arrangeSurvey(framed, shrink = false, onlyId = null) {
         if (areLabelsVisible) avoid(m.getTooltip()?.getElement());
     }
     const pins = onlyId == null ? visible : [];
+    const showLabels = framed ? exportLabels.checked : areLabelsVisible;
+    const fixedLabels = new Map();
+    if (showLabels && prefs.lockManual) for (const m of pins) {
+        if (labelLockedFor(m)) fixedLabels.set(m, m.getTooltip()?.getElement()?.getBoundingClientRect());
+    }
     for (const m of pins) positionPin(m, [0, 0]);
-    const symbols = bubbles.map(d => {
+    for (const [m, before] of fixedLabels) {
+        const el = m.getTooltip()?.getElement();
+        if (!before?.width) continue;
+        // Switching to compact report symbols can change the tooltip margin.
+        const after = el.getBoundingClientRect();
+        if (before.left !== after.left || before.top !== after.top) {
+            const [x, y] = labelOffsetFor(m);
+            positionLabel(m, [x + before.left - after.left, y + before.top - after.top]);
+        }
+        avoid(el);
+    }
+    const symbols = targets.map(d => {
         const p = position(d.point);
         return { d, p, rect: box(p.x - 13, p.y - 13, 26, 26) };
     });
@@ -6420,7 +6656,7 @@ function arrangeSurvey(framed, shrink = false, onlyId = null) {
     const start = obstacles.length;
     for (const s of symbols) obstacles.push(s.rect);
     let conflicts = 0, moved = 0;
-    function choose(candidates, p, corners = false) {
+    function choose(candidates, p, corners = false, icon = null, neighbors = []) {
         let best, score = Infinity, bestOverlap = Infinity;
         for (const c of candidates) {
             c.rank ??= Math.hypot(c.x + c.w / 2 - p.x, c.y + c.h / 2 - p.y);
@@ -6431,22 +6667,28 @@ function arrangeSurvey(framed, shrink = false, onlyId = null) {
         }
         candidates.sort((a, b) => a.rank - b.rank);
         for (const c of candidates) {
+            if (c.rank >= score) break;
             if (!fits(c)) continue;
             let overlap = 0;
             for (const b of obstacles) overlap += overlapArea(c, b);
             // Prefer a clear leader. In a tight space, keeping the symbols
             // separate still matters more than keeping the whole line clear.
             let crossing = 0;
-            if (c.dx != null && !overlap) {
-                const length = Math.hypot(c.dx, c.dy);
-                for (let t = 8; t < length; t += 6) {
-                    const dot = box(p.x + t * c.dx / length - 2, p.y + t * c.dy / length - 2, 4, 4);
+            const line = icon && !overlap && labelLeader(icon, c.x, c.y, c.w, c.h);
+            if ((c.dx != null || line) && !overlap) {
+                const x = line ? line.x1 : p.x, y = line ? line.y1 : p.y;
+                const dx = line ? line.x2 - x : c.dx, dy = line ? line.y2 - y : c.dy;
+                const length = Math.hypot(dx, dy);
+                for (let t = line ? 4 : 8; t < length; t += 6) {
+                    const dot = box(x + t * dx / length - 2, y + t * dy / length - 2, 4, 4);
                     if (obstacles.some(b => overlapArea(dot, b, 0))) { crossing = 240; break; }
                 }
             }
-            const cost = overlap * 10000 + crossing + c.rank;
+            // Avoid parking a label just as close to a neighbouring pin.
+            const ambiguous = !overlap && neighbors.some(b => b.icon !== icon && overlapArea(c, b, 14));
+            const cost = overlap * 10000 + crossing + (ambiguous ? 24 : 0) + c.rank;
             if (cost < score) { score = cost; best = c; bestOverlap = overlap; }
-            if (!overlap && !crossing) break;
+            if (!overlap && !crossing && !ambiguous) break;
         }
         if (bestOverlap) conflicts++;
         if (best) { obstacles.push(best); moved++; }
@@ -6530,6 +6772,7 @@ function arrangeSurvey(framed, shrink = false, onlyId = null) {
             const d = bubbles[index];
             if (d.size !== item.size) resized++;
             Object.assign(d, item);
+            delete d.positionLocked;
         });
     }
 
@@ -6564,22 +6807,28 @@ function arrangeSurvey(framed, shrink = false, onlyId = null) {
         if (m) positionPin(m, offset);
         else d.badgeOffset = offset;
     }
-    if (bubbles.length) tmc.restore(rows, tmc.links);
+    if (targets.length) tmc.restore(rows, tmc.links);
     if (onlyId != null) return;
-    if (framed ? exportLabels.checked : areLabelsVisible) {
+    if (showLabels) {
         const hidden = !areLabelsVisible;
         if (hidden) map.getContainer().classList.remove('labels-hidden');
-        const labels = pins.map(m => ({ m, r: m.getTooltip()?.getElement()?.getBoundingClientRect(),
-            icon: m.getElement().getBoundingClientRect() })).filter(item => item.r?.width);
+        const neighbors = pins.map(m => {
+            const icon = m.getElement().getBoundingClientRect();
+            return { m, icon, ...box(icon.left, icon.top, icon.width, icon.height) };
+        });
+        const labels = neighbors.filter(({ m }) => !fixedLabels.has(m)).map(({ m, icon }) =>
+            ({ m, icon, r: m.getTooltip()?.getElement()?.getBoundingClientRect() })).filter(item => item.r?.width);
         // Wide names have fewer usable slots. Keep short ones flexible.
         labels.sort((a, b) => b.r.width - a.r.width);
         for (const { m, r, icon } of labels) {
             const p = L.point(icon.left + icon.width / 2, icon.top + icon.height / 2);
             const options = [];
-            for (let ring = 0; ring < 7; ring++) {
-                const gap = 7 + ring * (r.height + 7);
+            for (let gap = 7; gap <= 187; gap += Math.max(12, r.height / 2)) {
                 const rows = [p.y - r.height / 2, icon.top - gap - r.height, icon.bottom + gap];
-                if (!ring) rows.push(p.y, p.y - r.height);
+                // A side slot one row above/below the icon can leave an
+                // unobstructed diagonal when the nearest label blocks it.
+                if (gap === 7) rows.push(p.y, p.y - r.height);
+                else rows.push(icon.top - r.height, icon.bottom);
                 for (const x of [icon.right + gap, icon.left - gap - r.width, p.x - r.width / 2]) {
                     for (const y of rows) {
                         const left = Math.max(area.left + 6, Math.min(area.right - r.width - 6, x));
@@ -6594,17 +6843,23 @@ function arrangeSurvey(framed, shrink = false, onlyId = null) {
                     }
                 }
             }
-            const best = choose(options, p);
+            const best = choose(options, p, false, icon, neighbors);
             if (!best) continue;
             const [x, y] = labelOffsetFor(m) || [0, 0];
+            setLabelLock(m, false);
             positionLabel(m, [Math.round(x + best.x - r.left), Math.round(y + best.y - r.top)]);
         }
         if (hidden) applyLabelVisibility();
     }
-    recordHistory();
-    autosaveNow();
-    const omitted = framed && !hiddenLayers.has('tmc') ? rows.length - bubbles.length : 0;
+    if (!framed) {
+        recordHistory();
+        autosaveNow();
+    }
+    if (onZoom) return;
+    const omitted = framed && !hiddenLayers.has('tmc') ? rows.length - targets.length : 0;
+    const locked = fixedLabels.size + targets.length - bubbles.length;
     showToast('จัดแล้ว ' + moved + ' รายการ' + (resized ? ' · ย่อ ' + resized + ' วงให้พอดี' : '') +
+        (locked ? ' · คงตำแหน่งที่ล็อก ' + locked + ' รายการ' : '') +
         (omitted ? ' · จุดนอกกรอบ ' + omitted + ' จุด' : '') +
         (conflicts ? ' · พื้นที่ไม่พอ ' + conflicts + ' รายการ ลองขยายกรอบหรือย่อวง' : '') +
         (crowded.size ? ' · เส้นชี้พิกัดจริง ซูมเข้าเพื่อตรวจพิกัด' : ''));
