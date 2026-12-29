@@ -21,11 +21,11 @@ const baseMaps = {
         L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}', {
             maxZoom: 19,
             attribution: 'Reference &copy; Esri',
-            pane: 'shadowPane'
+            zIndex: 2
         }),
         L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {
             maxZoom: 19,
-            pane: 'shadowPane'
+            zIndex: 3
         })
     ]),
     "แผนที่ภูมิประเทศ": L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
@@ -1159,6 +1159,7 @@ function serializeProject() {
         version: PROJECT_FORMAT_VERSION,
         survey: { hidden: exportLayout?.hidden ?? [...hiddenLayers], locked: pinsLocked, flows, period: flowPeriod.value, mode: flowMode.value,
             layout: { ...mapLayout },
+            ...(legendLayout && { legendLayout }),
             roads: [...flowRoads], tmc: exportLayout?.rows ?? tmc.serialize(), ...(tmcColors && { tmcColors }), ...study.serialize() },
         savedAt: new Date().toISOString(),
         view: { center: latLngPlain(map.getCenter()), zoom: map.getZoom() },
@@ -1387,8 +1388,9 @@ function autosaveNow() {
     if (study.busy) return;
     try {
         const data = serializeProject();
-        const isEmpty = data.markers.length === 0 && data.shapes.length === 0 && !flows.length && !tmc.count && !data.survey.tmcColors && !study.hasData();
-        if (isEmpty && preserveUnreadBackup) return;
+        const emptyMap = data.markers.length === 0 && data.shapes.length === 0 && !flows.length && !tmc.count && !data.survey.tmcColors && !study.hasData();
+        if (emptyMap && preserveUnreadBackup) return;
+        const isEmpty = emptyMap && !data.survey.layout.baseFade;
         const payload = isEmpty ? '' : autosavePayload(data);
         if (payload === lastAutosave && saveWarning.hidden) return;
         if (isEmpty) localStorage.removeItem(AUTOSAVE_KEY);
@@ -1546,6 +1548,7 @@ function compactExport(compact) {
 }
 
 function layoutExportFrame() {
+    scheduleReportCheck();
     const key = exportPaper.value, screen = key === 'screen';
     const paper = Object.hasOwn(PAPER_MM, key);
     if (Object.hasOwn(IMAGE_PX, key)) [exportWidth.value, exportHeight.value] = IMAGE_PX[key];
@@ -1566,6 +1569,7 @@ function layoutExportFrame() {
         exportFrame.replaceChildren();
         const r = map.getContainer().getBoundingClientRect();
         exportSizeInfo.textContent = invalid ? 'ตรวจขนาดภาพ' : `${Math.round(r.width)} × ${Math.round(r.height)} px`;
+        positionLegend(legendControl.getContainer());
         return;
     }
     lastFrame = key;
@@ -1604,11 +1608,42 @@ let exportLayout = null;
 // An untouched map keeps its layout until the first full arrangement.
 // Explicitly switching zoom layout off overrides that initial opt-in.
 function layoutOptions(value) {
-    return { autoZoom: typeof value?.autoZoom === 'boolean' ? value.autoZoom : null, lockManual: value?.lockManual !== false };
+    const baseFade = Number.isFinite(value?.baseFade) ? Math.min(90, Math.round(value.baseFade)) : 0;
+    return { autoZoom: typeof value?.autoZoom === 'boolean' ? value.autoZoom : null, lockManual: value?.lockManual !== false,
+        ...(baseFade > 0 && { baseFade }) };
 }
 let mapLayout = layoutOptions();
 const activeLayout = () => exportLayout?.options ?? mapLayout;
+// Tint the composite once, below the plan and drawings. html2canvas otherwise
+// multiplies pane opacity into every overlapping tile of the Hybrid basemap.
+const baseFadePane = map.createPane('baseFadePane');
+baseFadePane.id = 'base-fade-pane';
+baseFadePane.hidden = true;
+function positionBaseFade() {
+    if (!baseFadePane.hidden) L.DomUtil.setPosition(baseFadePane, map.containerPointToLayerPoint([0, 0]));
+}
+map.on('move', positionBaseFade);
+function syncBaseFade() {
+    const fade = activeLayout().baseFade || 0;
+    baseFadePane.hidden = !fade;
+    baseFadePane.style.opacity = fade / 100;
+    positionBaseFade();
+    for (const scope of ['map', 'frame']) {
+        const level = (scope === 'map' ? mapLayout : activeLayout()).baseFade || 0;
+        const slider = getEl(scope + '-base-fade');
+        getEl(scope + '-fade').checked = level > 0;
+        slider.value = level;
+        slider.setAttribute('aria-valuetext', level + '%');
+        slider.nextElementSibling.value = level + '%';
+    }
+}
+function setBaseFade(level) {
+    if (level) activeLayout().baseFade = level;
+    else delete activeLayout().baseFade;
+    syncBaseFade();
+}
 function syncLayoutOptions() {
+    syncBaseFade();
     for (const scope of ['map', 'frame']) {
         const options = scope === 'map' ? mapLayout : activeLayout();
         getEl(scope + '-auto-zoom').checked = !!options.autoZoom;
@@ -1616,6 +1651,8 @@ function syncLayoutOptions() {
     }
 }
 for (const scope of ['map', 'frame']) {
+    getEl(scope + '-fade').onchange = e => setBaseFade(e.target.checked ? 45 : 0);
+    getEl(scope + '-base-fade').oninput = e => setBaseFade(e.target.valueAsNumber);
     getEl(scope + '-auto-zoom').onchange = e => { activeLayout().autoZoom = e.target.checked; };
     getEl(scope + '-lock-manual').onchange = e => { activeLayout().lockManual = e.target.checked; };
 }
@@ -1694,6 +1731,7 @@ function labelLeader(icon, left, top, width, height) {
     }
 }
 function scheduleLabelLinks() {
+    scheduleReportCheck();
     labelLinkFrame ??= requestAnimationFrame(refreshLabelLinks);
 }
 function refreshLabelLinks() {
@@ -1749,6 +1787,7 @@ function beginExportLayout() {
     if (exportLayout || study.busy) return;
     const rows = tmc.serialize();
     exportLayout = { rows, offsets: new Map(markers.map(m => [m, m.labelOffset])), pins: new Map(markers.map(m => [m, m.pinOffset])),
+        legendLayout,
         options: { ...mapLayout }, lockedLabels: new Set(markers.filter(m => m.labelLocked)),
         hidden: [...hiddenLayers], legend: legendVisible, labels: areLabelsVisible };
     syncLayoutOptions();
@@ -1759,6 +1798,7 @@ getEl('apply-layout').onclick = () => {
     if (!exportLayout || study.busy) return;
     // Later adjustments still belong only to this preview.
     exportLayout.rows = tmc.serialize().map(d => ({ ...d, offset: d.offset.slice() }));
+    legendLayout = exportLayout.legendLayout;
     mapLayout = { ...exportLayout.options };
     syncLayoutOptions();
     for (const [marker, offset] of exportLayout.offsets) {
@@ -1769,7 +1809,7 @@ getEl('apply-layout').onclick = () => {
     }
     recordHistory();
     autosaveNow();
-    showToast('ใช้ตำแหน่งและขนาดกับแผนที่หลักแล้ว');
+    showToast('ใช้การจัดวางและพื้นหลังกับแผนที่หลักแล้ว');
 };
 
 function openExportPanel() {
@@ -1781,7 +1821,7 @@ function openExportPanel() {
     exportLegend.checked = legendVisible;
     exportLabels.checked = areLabelsVisible;
     beginExportLayout();
-    getEl('export-layout').hidden = !tmc.count && !markers.length;
+    getEl('export-layout').hidden = !tmc.count && !markers.length && !legendControl.getContainer().querySelector('.survey-legend-row');
     exportPanel.classList.remove('hidden');
     document.body.classList.add('export-framing');
     scheduleLabelLinks();
@@ -1790,6 +1830,8 @@ function openExportPanel() {
 }
 
 function closeExportPanel() {
+    clearReportFocus();
+    legendSizer.hidePopover?.();
     tmc.endSizing();
     observeExportLegend.disconnect();
     exportFrame.replaceChildren();
@@ -1954,7 +1996,12 @@ function makeExportControls(opts) {
 // Render the same title and north arrow used for the PNG. Use copies of the
 // live legend and scale so previewing never changes map settings or history.
 function previewExport() {
-    if (exportFrame.classList.contains('hidden') || document.body.classList.contains('exporting')) return;
+    scheduleReportCheck();
+    if (document.body.classList.contains('exporting') || exportPanel.classList.contains('hidden')) return;
+    if (exportFrame.classList.contains('hidden')) {
+        positionLegend(legendControl.getContainer());
+        return;
+    }
     exportFrame.replaceChildren();
     makeExportControls({ title: exportTitle.value.trim(), north: exportNorth.checked, width: exportFrame.offsetWidth, preview: true });
     const legend = legendControl.getContainer();
@@ -1964,12 +2011,14 @@ function previewExport() {
         exportFrame.append(copy);
     }
     const credit = map.attributionControl.getContainer().cloneNode(true);
+    credit.inert = true;
     exportFrame.append(credit);
     if (exportScale.checked) {
         const scale = scaleControl.getContainer().cloneNode(true);
         scale.style.bottom = (credit.getBoundingClientRect().height + 3) + 'px';
         exportFrame.append(scale);
     }
+    positionLegend(exportFrame.querySelector('.survey-legend'));
 }
 const observeExportLegend = new MutationObserver(previewExport);
 map.on('moveend', previewExport);
@@ -1984,20 +2033,28 @@ function inArea(area, point) {
 
 // Measure the rendered elements, not only the geographic anchors. A name
 // above a circle and Leaflet's offset label both extend beyond the pin.
-function clippedItems(visible = []) {
+function clippedItems(visible = [], review) {
     const area = exportArea(), issues = [];
     const kindName = { bubble: 'วง TMC', badge: 'เลข TMC', round: 'หมุด', pin: 'หมุด', label: 'ป้าย' };
-    function check(point, element, name, kind) {
+    function check(point, element, name, kind, owner) {
         if (!inArea(area, map.latLngToContainerPoint(point))) return;
+        const focus = { kind, owner };
+        if (review && kind === 'bubble') checkDiagram(review, owner, name, element);
+        function clipped(reason) {
+            const text = name + ' · ' + reason;
+            issues.push(text);
+            review?.push({ text, targets: [focus] });
+        }
         const r = element?.getBoundingClientRect();
         if (!r?.width || !r.height || r.right <= area.left || r.left >= area.right ||
             r.bottom <= area.top || r.top >= area.bottom) {
-            issues.push(name + ' · ไม่อยู่ในภาพ');
+            clipped('ไม่อยู่ในภาพ');
             return;
         }
         if (r.left < area.left || r.top < area.top || r.right > area.right || r.bottom > area.bottom) {
-            issues.push(name + ' · ถูกตัด');
+            clipped('ถูกตัด');
         }
+        if (review && kind === 'label') checkLabelSize(review, name, parseFloat(getComputedStyle(element).fontSize), focus);
         // The corners of a TMC drawing are transparent. Count its caption
         // and disc as one object, even when both touch the same label.
         const disc = rect => ({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, radius: rect.width / 2 });
@@ -2005,22 +2062,27 @@ function clippedItems(visible = []) {
             disc(element.querySelector('.tmc-art > svg > circle').getBoundingClientRect()),
             element.querySelector('.tmc-art > svg > rect').getBoundingClientRect()
         ] : [kind === 'badge' || kind === 'round' ? disc(r) : r];
-        visible.push({ name, r, parts, kind: kindName[kind] });
+        visible.push({ name, r, parts, kind: kindName[kind], focus });
     }
     if (!hiddenLayers.has('tmc')) tmc.checkBounds(check);
     for (const m of markers) {
         if (!map.hasLayer(m)) continue;
         check(m.getLatLng(), m.getElement(), 'หมุด ' + (displayName(m) || SURVEY_TYPES[m.pointType].label),
-            m.pointType.startsWith('tmc_') ? 'round' : 'pin');
+            m.pointType.startsWith('tmc_') ? 'round' : 'pin', m);
         if (exportLabels.checked && (m.code || m.labelText)) {
-            check(m.getLatLng(), m.getTooltip()?.getElement(), 'ป้าย ' + displayName(m), 'label');
+            check(m.getLatLng(), m.getTooltip()?.getElement(), 'ป้าย ' + displayName(m), 'label', m);
         }
     }
     return issues;
 }
 
-function exportIssues() {
-    const items = [], clipped = clippedItems(items), pairs = [];
+function exportIssues(review) {
+    const items = [], clipped = clippedItems(items, review), pairs = [];
+    if (review && exportLegend.checked) {
+        const source = exportPaper.value === 'screen' ? map.getContainer() : exportFrame;
+        const r = source.querySelector('.survey-legend')?.getBoundingClientRect();
+        if (r?.width && r.height) items.push({ name: 'คำอธิบายสัญลักษณ์', kind: 'คำอธิบาย', r, parts: [r], focus: { kind: 'legend' } });
+    }
     const categories = new Map();
     let count = 0;
     function intersects(a, b) {
@@ -2040,15 +2102,158 @@ function exportIssues() {
             count++;
             const category = [a.kind, b.kind].sort().join(' กับ ');
             categories.set(category, (categories.get(category) || 0) + 1);
-            if (pairs.length < 40) pairs.push(a.name + ' ซ้อนกับ ' + b.name);
+            if (pairs.length < 40) {
+                const text = a.name + ' ซ้อนกับ ' + b.name;
+                pairs.push(text);
+                review?.push({ text, targets: [a.focus, b.focus] });
+            }
         }
     }
-    if (count > pairs.length) pairs.push('และอีก ' + (count - pairs.length) + ' คู่');
+    if (count > pairs.length) {
+        const text = 'และอีก ' + (count - pairs.length) + ' คู่';
+        pairs.push(text);
+        review?.push({ text, arrange: true });
+    }
     const summary = [...categories].sort((a, b) => b[1] - a[1]).map(([kind, n]) => kind + ' ' + n + ' คู่').join(' · ');
     return { clipped, pairs, count, summary };
 }
 
+// The accessibility check is advisory. Measure the output rather than
+// assuming that a high DPI setting increases the printed text size.
+function checkLabelSize(review, name, cssPx, focus) {
+    const target = exportTargetPx();
+    const pixels = cssPx * (target ? target.w / exportArea().width : 1);
+    const size = target?.dpi ? pixels * 72 / target.dpi : pixels;
+    if (!(size < (target?.dpi ? 8 : 12))) return;
+    const unit = target?.dpi ? ' pt' : ' px';
+    review.push({ text: name, detail: 'ตัวอักษรเล็กประมาณ ' + size.toFixed(1) + unit,
+        resize: focus.kind === 'bubble', targets: [focus] });
+}
+
+function checkDiagram(review, data, name, element) {
+    const missing = tmc.missingBase(data);
+    if (missing.length) {
+        const first = missing[0];
+        const turn = first.from === first.to ? 'กลับรถ' : tmc.armName(data, first.to);
+        const direction = tmc.armName(data, first.from) + ' → ' + turn;
+        review.push({ text: name + ' · ยังว่าง ' + missing.length + ' ช่อง',
+            detail: 'เริ่มที่ ' + direction + ' · ' + (first.time === 'am' ? 'เช้า' : 'เย็น'),
+            movement: { id: data.id, ...first } });
+    }
+    // The SVG viewBox is 452 units wide. Use the smallest visible count.
+    let font = Infinity;
+    for (const label of element?.querySelectorAll('[data-move] text') || []) {
+        font = Math.min(font, Number(label.getAttribute('font-size')));
+    }
+    checkLabelSize(review, name, font * data.size / 452, { kind: 'bubble', owner: data });
+}
+
+const reportCheck = getEl('report-check'), reviewDialog = getEl('report-review');
+let reportTimer;
+function readReport() {
+    const issues = [];
+    exportIssues(issues);
+    return issues;
+}
+function refreshReportCount() {
+    const invalid = getEl('export-run-btn').disabled;
+    const issues = invalid ? [] : readReport();
+    const counter = getEl('report-count');
+    reportCheck.disabled = invalid;
+    counter.hidden = !issues.length;
+    counter.textContent = issues.length > 99 ? '99+' : String(issues.length);
+    reportCheck.title = issues.length ? 'พบ ' + issues.length + ' รายการที่ควรตรวจ' : 'ตรวจข้อมูลและการจัดหน้า';
+    return issues;
+}
+function scheduleReportCheck() {
+    if (!document.body.classList.contains('export-framing') || study.busy) return;
+    clearTimeout(reportTimer);
+    reportTimer = setTimeout(() => {
+        if (exportLayout && !study.busy && !document.body.classList.contains('exporting')) refreshReportCount();
+    }, 140);
+}
+document.addEventListener('pointerup', scheduleReportCheck, true);
+getEl('tmc-sizer').addEventListener('input', scheduleReportCheck);
+
+function clearReportFocus() {
+    for (const el of document.querySelectorAll('.report-locate')) el.classList.remove('report-locate');
+}
+function locateReportIssue(issue) {
+    if (issue.movement) {
+        const { id, from, to, time } = issue.movement;
+        tmc.openMovement(id, from, to, time);
+        return;
+    }
+    if (issue.arrange) return arrangeSurvey(true, true);
+    clearReportFocus();
+    const area = exportArea();
+    for (const { kind, owner } of issue.targets) {
+        let element;
+        if (kind === 'legend') {
+            element = (exportPaper.value === 'screen' ? map.getContainer() : exportFrame).querySelector('.survey-legend');
+        } else if (kind === 'bubble' || kind === 'badge') {
+            tmc.checkBounds((point, el, name, type, data) => {
+                if (type === kind && data.id === owner.id) {
+                    element = el;
+                    if (issue.resize) tmc.openSizing(data);
+                }
+            });
+        } else element = kind === 'label' ? owner.getTooltip()?.getElement() : owner.getElement();
+        if (!element) continue;
+        const bounds = element.getBoundingClientRect();
+        if (bounds.right <= area.left || bounds.left >= area.right || bounds.bottom <= area.top || bounds.top >= area.bottom) {
+            map.panBy([bounds.x + bounds.width / 2 - area.x - area.width / 2,
+                bounds.y + bounds.height / 2 - area.y - area.height / 2], { animate: false });
+        }
+        element.classList.add('report-locate');
+        setTimeout(() => element.classList.remove('report-locate'), 5000);
+    }
+}
+
+function showReportReview(reports, openJob) {
+    const results = getEl('review-results');
+    results.replaceChildren();
+    const flagged = reports.filter(report => report.issues.length);
+    const count = flagged.reduce((n, report) => n + report.issues.length, 0);
+    const scope = openJob ? 'ตรวจแล้ว ' + reports.length + ' ภาพ' : exportSizeInfo.textContent;
+    getEl('review-status').textContent = scope + (count ? ' · ควรตรวจ ' + count + ' รายการ' : ' · ไม่พบปัญหาในรายการที่ตรวจ');
+    for (const report of flagged) {
+        if (report.title) L.DomUtil.create('h4', '', results).textContent = report.title;
+        for (const issue of report.issues) {
+            const button = L.DomUtil.create('button', '', results);
+            const label = L.DomUtil.create('div', '', button);
+            label.textContent = issue.text;
+            if (issue.detail) L.DomUtil.create('small', '', label).textContent = issue.detail;
+            L.DomUtil.create('span', '', button).textContent = issue.movement ? 'ไปกรอก' :
+                issue.resize ? 'ปรับขนาด' : issue.flow ? 'ดูตาราง' : issue.arrange ? 'จัดใหม่' : 'ดูจุด';
+            button.onclick = async () => {
+                reviewDialog.close();
+                if (openJob) await openJob(report, issue);
+                else locateReportIssue(issue);
+            };
+        }
+    }
+    getEl('review-guide').textContent = 'ตรวจเฉพาะจุดในกรอบและชั้นที่เปิดอยู่ · เตือนเมื่อตัวเลขหรือป้ายเล็กกว่า 8 pt บนกระดาษ หรือ 12 px ในภาพทั่วไป' +
+        (flagged.some(r => r.issues.some(i => i.movement)) ? ' · ช่องว่างคือยังไม่มีปริมาณฐาน ส่วน 0 นับว่ากรอกแล้ว' : '');
+    getEl('review-arrange').hidden = !!openJob || !flagged.some(r => r.issues.some(i => i.targets && !i.detail));
+    if (!reviewDialog.open) reviewDialog.showModal();
+    results.scrollTop = 0;
+}
+async function reviewFrame() {
+    await document.fonts.ready;
+    if (!exportLayout) return;
+    layoutExportFrame();
+    if (!getEl('export-run-btn').disabled) showReportReview([{ issues: refreshReportCount() }]);
+}
+reportCheck.onclick = reviewFrame;
+getEl('review-arrange').onclick = () => {
+    arrangeSurvey(true, true);
+    reviewFrame();
+};
+reviewDialog.onclose = () => getEl('review-results').replaceChildren();
+
 async function checkExportFrame(batch) {
+    clearReportFocus();
     await document.fonts.ready;
     const dialog = getEl('crop-warning');
     let fitted = false;
@@ -2177,6 +2382,7 @@ async function runExport(batch = false) {
             return;
         }
         refreshLabelLinks();
+        positionLegend(legendControl.getContainer());
         let blob = null;
         // Both renderers floor CSS dimensions multiplied by scale. Match the
         // requested PNG exactly even for fractional ratios and rounded frames.
@@ -2686,9 +2892,134 @@ const legendControl = L.control({ position: 'bottomleft' });
 legendControl.onAdd = function() {
     const div = L.DomUtil.create('div', 'survey-legend hidden');
     L.DomEvent.disableClickPropagation(div);
+    L.DomEvent.disableScrollPropagation(div);
     return div;
 };
 legendControl.addTo(map);
+
+// Fractions of the remaining space keep a legend anchored to the same edge
+// when the paper, font, contents or viewport changes. A missing layout keeps
+// Leaflet's original bottom-left placement and small-screen scrolling.
+let legendLayout = null;
+const defaultLegend = { x: 0, y: 1, size: 100 };
+const legendSizer = getEl('legend-sizer'), legendSize = getEl('legend-size');
+const activeLegendLayout = () => exportLayout ? exportLayout.legendLayout : legendLayout;
+const visibleLegend = () => exportFrame.querySelector('.survey-legend') || legendControl.getContainer();
+function readLegendLayout(value) {
+    const { x, y, size } = value || {};
+    return [x, y].every(n => Number.isFinite(n) && n >= 0 && n <= 1) &&
+        Number.isInteger(size) && size >= 50 && size <= 200 ? { x, y, size } : null;
+}
+function setLegendLayout(layout) {
+    if (exportLayout) exportLayout.legendLayout = layout;
+    else legendLayout = layout;
+}
+function commitLegend(layout) {
+    setLegendLayout(layout);
+    positionLegend(visibleLegend());
+    scheduleReportCheck();
+    if (!exportLayout) {
+        recordHistory();
+        autosaveNow();
+    }
+}
+function positionLegend(div, layout = activeLegendLayout(), point) {
+    getEl('export-legend-edit').disabled = !exportLegend.checked || !div?.querySelector('.survey-legend-row, .tmc-legend');
+    if (!div) return;
+    if (!layout) {
+        div.removeAttribute('style');
+        return;
+    }
+    Object.assign(div.style, { position: 'absolute', width: 'max-content', margin: '0', bottom: 'auto',
+        maxWidth: 'none', maxHeight: 'none', overflow: 'visible', transformOrigin: 'top left' });
+    const parent = div.offsetParent;
+    if (!parent) return;
+    const surface = div.parentElement === exportFrame ? exportFrame : map.getContainer();
+    const area = surface.getBoundingClientRect(), origin = parent.getBoundingClientRect();
+    const framing = document.body.classList.contains('export-framing');
+    const pad = Math.min(framing ? 10 : 6, area.width / 8, area.height / 8);
+    let top = pad, bottom;
+    if (framing) {
+        const height = selector => surface.querySelector(selector)?.getBoundingClientRect().height || 0;
+        bottom = Math.min(area.height / 3, Math.max(18, height('.leaflet-control-attribution') + height('.leaflet-control-scale') + 8));
+    } else {
+        const credit = map.attributionControl.getContainer().getBoundingClientRect();
+        const dock = getEl('map-dock').getBoundingClientRect();
+        top = Math.min(area.height / 3, Math.max(78, credit.top < area.height / 2 ? credit.bottom + 6 : 0));
+        bottom = Math.min(area.height / 3, Math.max(84, dock.height ? area.bottom - dock.top + 6 : 0));
+    }
+    const width = area.width - 2 * pad, height = area.height - top - bottom;
+    const base = document.body.classList.contains('export-small') ? Number(document.body.style.getPropertyValue('--report-scale')) : 1;
+    const scale = Math.min(base * layout.size / 100, width / div.offsetWidth, height / div.offsetHeight);
+    const dx = width - div.offsetWidth * scale, dy = height - div.offsetHeight * scale;
+    if (point) {
+        const fraction = (offset, span, fallback) => span < 1 ? fallback : Math.min(1, Math.max(0, offset / span));
+        layout = { x: fraction(point.x - area.left - pad, dx, layout.x), y: fraction(point.y - area.top - top, dy, layout.y), size: layout.size };
+    }
+    div.style.left = (area.left - origin.left - parent.clientLeft + pad + layout.x * dx) + 'px';
+    div.style.top = (area.top - origin.top - parent.clientTop + top + layout.y * dy) + 'px';
+    div.style.transform = `scale(${scale})`;
+    return layout;
+}
+function resizeLegend() { positionLegend(visibleLegend()); }
+window.addEventListener('resize', resizeLegend);
+document.fonts.addEventListener('loadingdone', resizeLegend);
+new ResizeObserver(resizeLegend).observe(map.attributionControl.getContainer());
+
+function syncLegendSize() {
+    legendSize.value = activeLegendLayout()?.size ?? 100;
+    getEl('legend-percent').textContent = legendSize.value + '%';
+}
+legendSizer.addEventListener('beforetoggle', event => {
+    if (event.newState === 'open') {
+        syncLegendSize();
+        legendSizer.classList.toggle('above', visibleLegend().getBoundingClientRect().bottom > innerHeight - 80);
+    }
+});
+const resizedLegend = () => ({ ...(activeLegendLayout() || defaultLegend), size: legendSize.valueAsNumber });
+legendSize.oninput = () => {
+    getEl('legend-percent').textContent = legendSize.value + '%';
+    positionLegend(visibleLegend(), resizedLegend());
+};
+legendSize.onchange = () => commitLegend(resizedLegend());
+getEl('legend-reset').onclick = () => { commitLegend(null); syncLegendSize(); };
+
+// The preview is cloned, so delegate gestures from the two stable containers.
+// Render the drag directly and commit only on release, even across autosaves.
+for (const root of [legendControl.getContainer(), exportFrame]) {
+    root.addEventListener('pointerdown', e => {
+        const handle = e.target.closest('button.survey-legend-title');
+        if (!handle || !e.isPrimary || e.button !== 0) return;
+        const div = handle.parentElement, rect = div.getBoundingClientRect();
+        const original = activeLegendLayout() || defaultLegend;
+        let moved;
+        handle.setPointerCapture(e.pointerId);
+        handle.onpointermove = move => {
+            if (move.pointerId !== e.pointerId) return;
+            const dx = move.clientX - e.clientX, dy = move.clientY - e.clientY;
+            if (!moved && Math.hypot(dx, dy) < 4) return;
+            moved = positionLegend(div, original, { x: rect.left + dx, y: rect.top + dy });
+        };
+        handle.onpointerup = handle.onlostpointercapture = end => {
+            if (end.pointerId !== e.pointerId) return;
+            handle.onpointermove = handle.onpointerup = handle.onlostpointercapture = null;
+            if (!moved || !handle.isConnected) return;
+            if (end.type === 'pointerup') commitLegend(moved);
+            else positionLegend(div);
+        };
+        handle.onclick = click => { if (moved && click.detail) click.preventDefault(); };
+    });
+    root.addEventListener('keydown', e => {
+        if (!e.target.matches('button.survey-legend-title')) return;
+        const step = e.shiftKey ? 20 : 5;
+        const delta = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+        if (!delta) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const div = e.target.parentElement, rect = div.getBoundingClientRect();
+        commitLegend(positionLegend(div, activeLegendLayout() || defaultLegend, { x: rect.left + delta[0], y: rect.top + delta[1] }));
+    });
+}
 
 function updateLegend() {
     syncSurveyLayers();
@@ -2713,7 +3044,12 @@ function updateLegend() {
     });
     const tmcKey = tmc.legend();
     div.classList.toggle('hidden', !legendVisible || (!types.length && !routingKeys.size && !tmcKey));
-    div.innerHTML = '<div class="survey-legend-title">คำอธิบายสัญลักษณ์</div>' + types.map(t =>
+    const title = document.body.classList.contains('exporting')
+        ? '<div class="survey-legend-title">คำอธิบายสัญลักษณ์</div>'
+        : `<button type="button" class="survey-legend-title" popovertarget="legend-sizer"
+            title="ลากหรือใช้ปุ่มลูกศรเพื่อย้าย แตะเพื่อปรับขนาด" aria-label="คำอธิบายสัญลักษณ์ ใช้ปุ่มลูกศรเพื่อย้าย กดเพื่อปรับขนาด">
+            คำอธิบายสัญลักษณ์<i class="ph ph-sliders-horizontal" aria-hidden="true"></i></button>`;
+    div.innerHTML = title + types.map(t =>
         `<div class="survey-legend-row">${surveySymbolSvg(t, 20)}<span>${escapeHtml(SURVEY_TYPES[t].label)}</span><span class="survey-legend-count">${counts[t]} จุด</span></div>`
     ).join('');
     for (const { caption, color, area } of routingKeys.values()) {
@@ -2723,6 +3059,7 @@ function updateLegend() {
         row.append(caption);
     }
     if (tmcKey) div.insertAdjacentHTML('beforeend', tmcKey);
+    positionLegend(div);
 }
 
 toggleLegendBtn.setAttribute('aria-pressed', 'true');
@@ -3209,7 +3546,7 @@ map.on('draw:created draw:edited draw:deleted', recordHistorySoon);
 
 document.addEventListener('keydown', (e) => {
     const target = e.target;
-    const typing = target && target.id !== 'tmc-scale' && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
+    const typing = target && (target.matches?.('input:not([type=range]), textarea, select') || target.isContentEditable);
     if (typing || study.busy || exportLayout || getEl('tmc-editor').open || !(e.ctrlKey || e.metaKey)) return;
     const key = e.key.toLowerCase();
     if (key === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
@@ -3374,6 +3711,7 @@ INSPECTOR_IDS.forEach(id => {
 // --- Keyboard: Escape cancels the current tool, menu or dialog ---
 document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || study.busy || document.querySelector('dialog[open]') || document.body.classList.contains('exporting')) return;
+    if (legendSizer.hidePopover && legendSizer.matches(':popover-open')) return;
     if (!surveySecondary.hidden) {
         setSurveyMore(false);
         surveyMore.focus();
@@ -3668,6 +4006,8 @@ function setTraffic(rows, period, mode = 'roads') {
 }
 
 function resetSurveyState() {
+    legendLayout = null;
+    legendSizer.hidePopover?.();
     mapLayout = layoutOptions();
     syncLayoutOptions();
     study.restore({});
@@ -3683,6 +4023,7 @@ function resetSurveyState() {
 
 function restoreSurveyState(state) {
     if (!state) return;
+    legendLayout = readLegendLayout(state.legendLayout);
     mapLayout = layoutOptions(state.layout);
     syncLayoutOptions();
     tmc.restoreColors(state.tmcColors);
@@ -5144,6 +5485,7 @@ const tmc = (() => {
     let sizingId = null;
 
     function applySize(record, size, offset = record.data.offset) {
+        scheduleReportCheck();
         const { data, bubble, target } = record;
         data.size = size;
         data.offset = keepClear(data, offset);
@@ -5305,10 +5647,14 @@ const tmc = (() => {
             recordHistory();
             autosaveNow();
         });
-        bubble.on('click', () => {
+        bubble.on('click', event => {
             endSizing();
             if (!placement && !quickPinActive && !activeDrawHandler && !isAddingText &&
-                !routingActive() && exportPanel.classList.contains('hidden')) edit(data);
+                !routingActive() && exportPanel.classList.contains('hidden')) {
+                const target = movementTarget(event.originalEvent, data);
+                edit(data);
+                if (target) focusMovement(...target);
+            }
         });
     }
 
@@ -5574,10 +5920,25 @@ const tmc = (() => {
         const d = records.get(id)?.data;
         return d && arms(d).includes(i) ? number(id) + ' · ' + title(d) + ' / ' + armName(d, i) : null;
     };
+    // Incoming counts start at this leg. Outgoing counts end here, so
+    // transpose the same set of applicable movements, including U-turns.
+    function legTotals(data, leg, outgoing, time) {
+        let sum = 0, filled = 0;
+        const missing = [];
+        for (const { to: other } of destinations(data, leg)) {
+            const [from, to] = outgoing ? [other, leg] : [leg, other];
+            const value = data.counts[slot(from, to)][time];
+            if (value == null) missing.push({ from, to, time });
+            else { sum += value; filled++; }
+        }
+        return { sum, filled, missing };
+    }
+    function missingBase(data) {
+        return arms(data).flatMap(leg => times(data).flatMap(time => legTotals(data, leg, false, time).missing));
+    }
     function armTotal([id, leg], outgoing, time) {
-        const data = records.get(id).data;
-        const values = destinations(data, leg).map(({ to, index }) => data.counts[outgoing ? slot(to, leg) : index][time]);
-        return values.includes(undefined) ? null : values.reduce((a, b) => a + b, 0);
+        const { sum, missing } = legTotals(records.get(id).data, leg, outgoing, time);
+        return missing.length ? null : sum;
     }
     function refreshBalance() {
         const options = [...records.values()].flatMap(({ data }) => arms(data).map(i => [data.id, i]));
@@ -5658,6 +6019,16 @@ const tmc = (() => {
 
     function saveChange(data, id) {
         const adding = data && !records.has(id);
+        // Editing a missing count from the report changes the source data.
+        // Keep temporary diagram positions and sizes confined to this preview.
+        if (exportLayout) {
+            exportLayout.rows = exportLayout.rows.flatMap(row => {
+                if (row.id !== id) return [row];
+                if (!data) return [];
+                const { offset, badgeOffset, size, positionLocked } = row;
+                return [{ ...data, offset, badgeOffset, size, positionLocked }];
+            });
+        }
         remove(id);
         if (!data) links = links.filter(pair => pair.out[0] !== id && pair.in[0] !== id);
         if (data) {
@@ -5690,6 +6061,51 @@ const tmc = (() => {
             '</div>';
     }
 
+    const totals = getEl('tmc-totals');
+    function showTotals() {
+        const count = missingBase(draft).length;
+        getEl('tmc-total-status').textContent = count ? 'ขาด ' + count + ' ช่อง' : 'ครบทุกช่อง';
+        const table = totals.querySelector('table');
+        for (const body of [...table.tBodies]) body.remove();
+        if (!totals.open) return;
+        const periodsShown = times(draft);
+        for (const leg of arms(draft)) {
+            const body = table.createTBody();
+            for (const time of periodsShown) {
+                const row = body.insertRow();
+                if (time === periodsShown[0]) {
+                    const name = L.DomUtil.create('th', '', row);
+                    name.scope = 'rowgroup';
+                    name.rowSpan = periodsShown.length;
+                    name.textContent = armName(draft, leg);
+                }
+                const period = L.DomUtil.create('th', '', row);
+                period.scope = 'row';
+                period.textContent = periods[time];
+                for (const outgoing of [false, true]) {
+                    const { sum, filled, missing } = legTotals(draft, leg, outgoing, time);
+                    const cell = row.insertCell();
+                    const value = filled ? sum.toLocaleString('en-US') : '–';
+                    if (!missing.length) {
+                        cell.textContent = value;
+                        continue;
+                    }
+                    const button = L.DomUtil.create('button', '', cell);
+                    button.type = 'button';
+                    button.textContent = value + ' ';
+                    L.DomUtil.create('span', '', button).textContent = 'ขาด ' + missing.length;
+                    const names = missing.map(({ from, to }) => armName(draft, outgoing ? from : to));
+                    button.title = (outgoing ? 'ขาดข้อมูลจาก' : 'ขาดข้อมูลไป') + names.join(', ');
+                    button.setAttribute('aria-label', [armName(draft, leg), periods[time], outgoing ? 'ขาออก' : 'ขาเข้า',
+                        button.textContent, button.title, 'กรอกช่องแรก'].join(' '));
+                    const { from, to } = missing[0];
+                    button.onclick = () => focusMovement(from, to, time);
+                }
+            }
+        }
+    }
+    totals.ontoggle = () => { if (totals.open) showTotals(); };
+
     function preview() {
         const cells = [...getEl('tmc-inputs').querySelectorAll('input:enabled')];
         const invalid = cells.find(input => !input.validity.valid);
@@ -5703,6 +6119,7 @@ const tmc = (() => {
         getEl('tmc-pixels').textContent = draft.size + ' px';
         getEl('tmc-preview').innerHTML = diagram(draft, activeLeg);
         highlightMovement();
+        showTotals();
         getEl('tmc-key').innerHTML = keyText(draft);
         const legs = arms(draft);
         const columns = radial(draft) && legs.length !== 4 ? Math.min(3, legs.length) : 4;
@@ -5781,12 +6198,76 @@ const tmc = (() => {
         updateMini();
     }
 
+    // Keep the exported SVG unchanged. The standard template identifies
+    // movements by leg and turn, radial drawings by origin and destination.
+    function movementTarget(event, data) {
+        const group = event?.target.closest('[data-move]');
+        if (!group) return null;
+        const [a, b] = group.dataset.move.split('-');
+        const from = codes.includes(a) ? codes.indexOf(a) : Number(a);
+        const to = codes.includes(b) ? codes.indexOf(b) : (from + Number(b) + 1) % 4;
+        const values = data.counts[slot(from, to)];
+        const shown = times(data);
+        const label = event.target.closest('text');
+        if (!label) {
+            const time = shown.find(t => values[t] != null) ??
+                shown.find(t => keys(t, data.extra).some(k => values[k] != null));
+            return [from, to, time];
+        }
+        // A fitted label can report a <text> hit even over a coloured
+        // <tspan>. Locate the actual character in the rotated text instead.
+        const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(label.getScreenCTM().inverse());
+        const index = label.getCharNumAtPosition(point);
+        const labels = [...group.querySelectorAll('text')];
+        if (shown.length === 2 && labels.length === 1) {
+            return [from, to, index >= label.textContent.indexOf('(') ? 'pm' : 'am'];
+        }
+        // volumeLabels separates base and supplementary values with spaces.
+        const time = shown[labels.indexOf(label)];
+        const columns = keys(time, data.extra).filter(k => values[k] != null);
+        if (label.getAttribute('text-anchor') === 'end') columns.reverse();
+        const column = index < 0 ? -1 : label.textContent.slice(0, index).split(' ').length - 1;
+        return [from, to, columns[column] ?? time];
+    }
+
+    function focusMovement(from, to, key) {
+        if (large.open) large.close();
+        if (!form.reportValidity()) return false;
+        if (activeLeg !== from) {
+            activeLeg = from;
+            inputs();
+        }
+        const field = getEl('tmc-' + slot(from, to) + '-' + key);
+        field.focus({ preventScroll: true });
+        field.select();
+        field.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        return true;
+    }
+
+    function openMovement(id, from, to, time) {
+        const data = records.get(id)?.data;
+        if (!data || editor.open || !['am', 'pm'].includes(time) || !arms(data).includes(from) ||
+            !destinations(data, from).some(move => move.to === to)) return false;
+        endSizing();
+        edit(data);
+        if (!times(draft).includes(time)) {
+            getEl('tmc-period').value = draft.period = 'both';
+            inputs();
+        }
+        return focusMovement(from, to, time);
+    }
+
     const large = getEl('tmc-large');
-    mini.onclick = getEl('tmc-preview').onclick = getEl('tmc-expand').onclick = getEl('tmc-review').onclick = () => {
+    mini.onclick = getEl('tmc-expand').onclick = getEl('tmc-review').onclick = () => {
         large.querySelector('div').innerHTML = diagram(draft);
         large.classList.remove('zoomed');
         getEl('tmc-large-zoom').textContent = 'ขยาย 2 เท่า';
         large.showModal();
+    };
+    getEl('tmc-preview').onclick = event => {
+        const target = movementTarget(event, draft);
+        if (target) focusMovement(...target);
+        else getEl('tmc-expand').click();
     };
     getEl('tmc-large-zoom').onclick = e => {
         const enlarged = large.classList.toggle('zoomed');
@@ -5795,7 +6276,11 @@ const tmc = (() => {
         view.scrollTo((view.scrollWidth - view.clientWidth) / 2, 0);
     };
     getEl('tmc-shrink').onclick = () => large.close();
-    large.onclick = e => { if (e.target === large) large.close(); };
+    large.onclick = event => {
+        if (event.target === large) return large.close();
+        const target = movementTarget(event, draft);
+        if (target) focusMovement(...target);
+    };
     const discard = getEl('tmc-discard');
     function draftSnapshot() {
         // Normalise key order and ignore unused slots left by a temporary
@@ -5955,6 +6440,7 @@ const tmc = (() => {
         getEl('tmc-delete').hidden = !exists;
         for (const key of fields) getEl('tmc-' + key).value = draft[key];
         getEl('arm-editor').open = false;
+        totals.open = false;
         inputs();
         editor.showModal();
         guardBack();
@@ -6031,7 +6517,7 @@ const tmc = (() => {
         get colors() {
             return defaultsSelected() ? undefined : { in: inColor.value, out: outColor.value };
         },
-        cancelPlacement, endSizing, place, legend, normalize, restoreColors,
+        cancelPlacement, endSizing, openSizing, place, legend, normalize, restoreColors, armName, missingBase, openMovement,
         forPin(marker) {
             const point = marker.getLatLng();
             const record = Array.from(records.values()).find(r => point.equals(r.data.point));
@@ -6042,8 +6528,8 @@ const tmc = (() => {
         get links() { return links; },
         checkBounds(check) {
             for (const { data, bubble, target } of records.values()) {
-                check(data.point, bubble.getElement(), 'TMC ' + number(data.id) + (data.name ? ' ' + data.name : ''), 'bubble');
-                check(data.point, target.getElement()?.querySelector('svg > circle'), 'เลข TMC ' + number(data.id), 'badge');
+                check(data.point, bubble.getElement(), 'TMC ' + number(data.id) + (data.name ? ' ' + data.name : ''), 'bubble', data);
+                check(data.point, target.getElement()?.querySelector('svg > circle'), 'เลข TMC ' + number(data.id), 'badge', data);
             }
         },
         serialize: () => Array.from(records.values(), record => record.data),
@@ -6258,7 +6744,12 @@ const study = (() => {
             }
         }
         scenarios.set(active, null);
-        views = Array.isArray(state.views) ? state.views.filter(validView) : [];
+        views = Array.isArray(state.views) ? state.views.filter(validView).map(view => {
+            if (!Object.hasOwn(view, 'legendLayout')) return view;
+            const clean = { ...view, legendLayout: readLegendLayout(view.legendLayout) };
+            if (!clean.legendLayout) delete clean.legendLayout;
+            return clean;
+        }) : [];
         planOverlay.restore(state.plan);
         getEl('tmc-source').value = getEl('tmc-feedback').textContent = '';
         refresh();
@@ -6326,6 +6817,7 @@ const study = (() => {
             ...(framed && exportPaper.value === 'custom' && viewDimensions()),
             ...(framed && exportSettings.hidden && { compact: true }),
             legend: framed ? exportLegend.checked : legendVisible, labels: framed ? exportLabels.checked : areLabelsVisible,
+            ...(activeLegendLayout() && { legendLayout: activeLegendLayout() }),
             north: exportNorth.checked, scale: exportScale.checked, expanded: reportTemplate.open,
             layout: { ...activeLayout() },
             bubbles: tmc.serialize().map(({ id, point, offset, badgeOffset, size, positionLocked }) =>
@@ -6382,7 +6874,9 @@ const study = (() => {
         }
     }
     function showLayers(view) {
-        Object.assign(activeLayout(), layoutOptions(view.layout));
+        setLegendLayout(readLegendLayout(view.legendLayout));
+        if (exportLayout) exportLayout.options = layoutOptions(view.layout);
+        else mapLayout = layoutOptions(view.layout);
         syncLayoutOptions();
         restoreLayers(view);
         legendVisible = !!view.legend;
@@ -6460,7 +6954,7 @@ const study = (() => {
     function batchCount() {
         const count = chosen('view-list').length * chosen('batch-cases').length * batchTimes().length;
         getEl('batch-run').textContent = 'ส่งออก ZIP · ' + count + ' ภาพ';
-        getEl('batch-run').disabled = !count;
+        getEl('batch-check').disabled = getEl('batch-run').disabled = !count;
     }
     for (const key of ['am', 'pm', 'both']) getEl('batch-' + key).onchange = batchCount;
 
@@ -6469,7 +6963,23 @@ const study = (() => {
     const stop = () => { stopped = true; status.textContent = 'กำลังหยุดหลังภาพนี้…'; };
     getEl('batch-stop').onclick = stop;
     progress.oncancel = e => { e.preventDefault(); stop(); };
-    getEl('batch-run').onclick = async () => {
+    async function openReviewJob({ view, name, time }, issue) {
+        if (name !== active) activate(name);
+        if (issue.flow) {
+            if (surveyTools.hidden) surveyToggle.click();
+            openSurveyTab(getEl('tab-flow'));
+            return;
+        }
+        closeSurveyTools();
+        if (!issue.movement) {
+            try { await applyView({ ...view, framed: true }, time); }
+            catch (err) { closeExportPanel(); showToast(err.message); return; }
+        }
+        locateReportIssue(issue);
+    }
+    getEl('batch-check').onclick = () => runBatch(true);
+    getEl('batch-run').onclick = () => runBatch(false);
+    async function runBatch(checkOnly) {
         const start = getEl('batch-start').valueAsNumber;
         if (busy || flowJob || !Number.isInteger(start) || start < 1 || start > 99999) {
             batchError.textContent = flowJob ? 'รอคำนวณเส้นทางให้เสร็จก่อน' : 'ระบุเลขรูป 1–99999';
@@ -6484,43 +6994,58 @@ const study = (() => {
         if (!jobs.length) return;
         const periods = { am: 'เช้า', pm: 'เย็น', both: 'เช้า (เย็น)' };
         batchError.textContent = '';
-        recordHistory();
-        autosaveNow();
+        if (!checkOnly) {
+            recordHistory();
+            autosaveNow();
+        }
         busy = true;
         stopped = false;
-        status.textContent = 'กำลังเตรียมไฟล์ ZIP';
+        status.textContent = checkOnly ? 'กำลังตรวจภาพ' : 'กำลังเตรียมไฟล์ ZIP';
         progress.showModal();
+        const reports = [];
         let result = '';
         try {
-            if (!window.JSZip) await loadScript('https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js');
-            const zip = new JSZip();
+            if (checkOnly) await document.fonts.ready;
+            else if (!window.JSZip) await loadScript('https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js');
+            const zip = checkOnly ? null : new JSZip();
             for (const [i, { view, name, time }] of jobs.entries()) {
                 if (stopped) break;
                 const label = [view.name, name, periods[time]].join(' · ');
+                const issues = [];
                 status.textContent = (i + 1) + '/' + jobs.length + ' · ' + label;
                 showTraffic(name === active ? original : scenarios.get(name));
                 if (flows.length && flowMode.value !== 'off') {
                     const match = flows.find(row => [time, periods[time]].includes(row.period.trim().toLowerCase()));
-                    if (!match) throw Error('ไม่มีช่วง ' + periods[time] + ' ในตารางปริมาณรถของ ' + name + ' กรุณาเลือกช่วงที่มีหรือปิดชั้นปริมาณรถ');
-                    flowPeriod.value = match.period;
+                    if (match) flowPeriod.value = match.period;
+                    else if (checkOnly) issues.push({ text: 'ไม่มีช่วง' + periods[time] + ' ในตารางปริมาณรถ', flow: true });
+                    else throw Error('ไม่มีช่วง ' + periods[time] + ' ในตารางปริมาณรถของ ' + name + ' กรุณาเลือกช่วงที่มีหรือปิดชั้นปริมาณรถ');
                 }
                 await applyView(view, time);
                 reportFigure.value = start + i;
                 exportTitle.value = [view.title, label].filter(Boolean).join(' · ');
                 if (stopped) break;
+                if (checkOnly) {
+                    layoutExportFrame();
+                    await new Promise(resolve => requestAnimationFrame(resolve));
+                    exportIssues(issues);
+                    reports.push({ view, name, time, title: 'รูป ' + (start + i) + ' · ' + label, issues });
+                    closeExportPanel();
+                    continue;
+                }
                 const blob = await runExport(true);
                 if (!blob) { stopped = true; break; }
                 const filename = String(start + i).padStart(3, '0') + '-' + label.replace(/[\\/:*?"<>|\u0000-\u001F]/g, '_');
                 zip.file(filename + '.png', blob);
             }
-            if (!stopped) {
+            if (!stopped && !checkOnly) {
                 status.textContent = 'กำลังรวมภาพใน ZIP';
                 const zipBlob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
                 if (!stopped) downloadBlob(zipBlob, 'MapTools-' + jobs.length + '.zip');
             }
-            result = stopped ? 'ยกเลิกการส่งออกแล้ว' : 'ส่งออกแล้ว ' + jobs.length + ' ภาพ';
+            if (checkOnly) result = stopped ? 'หยุดตรวจภาพแล้ว' : '';
+            else result = stopped ? 'ยกเลิกการส่งออกแล้ว' : 'ส่งออกแล้ว ' + jobs.length + ' ภาพ';
         } catch (err) {
-            batchError.textContent = 'ส่งออกไม่สำเร็จ · ' + err.message;
+            batchError.textContent = (checkOnly ? 'ตรวจภาพไม่สำเร็จ · ' : 'ส่งออกไม่สำเร็จ · ') + err.message;
         } finally {
             try {
                 closeExportPanel();
@@ -6539,7 +7064,8 @@ const study = (() => {
                 if (result) showToast(result);
             }
         }
-    };
+        if (checkOnly && !stopped && !batchError.textContent) showReportReview(reports, openReviewJob);
+    }
     return { serialize, restore, get busy() { return busy; },
         hasData: () => !!planOverlay.data || !!views.length || scenarios.size > 1 || active !== initial };
 })();

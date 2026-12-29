@@ -38,7 +38,7 @@ npm install
 npx playwright install chromium
 npm test
 ```
-`npm test` serves the repository root on 127.0.0.1:8765 and runs suites `01`–`24` in order. Each run creates its own `tests/e2e/.output/run-*` directory. Keep screenshots, demonstration files and review exports under `output/` out of commits.
+`npm test` serves the repository root on 127.0.0.1:8765 and runs suites `01`–`28` in order. Each run creates its own `tests/e2e/.output/run-*` directory. Keep screenshots, demonstration files and review exports under `output/` out of commits.
 
 ## Architecture / invariants
 - One page, one script. Leaflet layers (`markers`, `drawnItems`) and survey state use `serializeProject()` / `loadProject()` for files, autosave and undo/redo. File and autosave reads go through `openSavedProject()` to guard against unrelated JSON and roll back incomplete loads.
@@ -64,7 +64,7 @@ npm test
 - App: `index.html`, `script.js`, `style.css`
 - Old-link redirect: `classic/index.html`
 - User guide (Thai): `docs/APP_GUIDE.md`
-- Browser tests: `tests/e2e/` (`run.mjs`, `toolbar.mjs`, `fixtures/`). Suites 01–08 cover core mapping and basemaps, 09–15 cover survey data, GIS, reporting and routing, and 16–24 cover TMC, scenarios, mobile controls and export layouts.
+- Browser tests: `tests/e2e/` (`run.mjs`, `toolbar.mjs`, `fixtures/`). Suites 01–08 cover core mapping and basemaps, 09–15 cover survey data, GIS, reporting and routing, 16–24 cover TMC, scenarios, mobile controls and export layouts, and 25–28 cover TMC entry and totals, legend placement, basemap fading and pre-export review.
 - Engineering workflow docs: `docs/development/`
 - v2 source and docs: branch `archive/v2-vite`
 
