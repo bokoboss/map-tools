@@ -1,6 +1,7 @@
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { crc32 } from 'node:zlib';
 
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, hasTouch: true });
@@ -15,7 +16,7 @@ const out = process.env.OUT_DIR;
 const click = id => page.click('#' + id);
 const size = () => page.innerText('#export-size-info');
 const frame = () => page.locator('#export-frame').boundingBox();
-async function exportPng(name, width, height) {
+async function exportPng(name, width, height, dpi) {
     const before = await page.evaluate(() => [map.getCenter(), map.getZoom(), map.getSize()]);
     const [download] = await Promise.all([
         page.waitForEvent('download', { timeout: 45000 }), click('export-run-btn')
@@ -24,6 +25,17 @@ async function exportPng(name, width, height) {
     await download.saveAs(path);
     const png = await readFile(path);
     assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [width, height]);
+    if (dpi) {
+        const densities = [];
+        for (let i = 8; i < png.length; i += png.readUInt32BE(i) + 12) {
+            const type = png.toString('ascii', i + 4, i + 8);
+            if (type === 'IDAT') break;
+            if (type !== 'pHYs') continue;
+            assert.equal(png.readUInt32BE(i + 17), crc32(png.subarray(i + 4, i + 17)));
+            densities.push([png.readUInt32BE(i + 8), png.readUInt32BE(i + 12), png[i + 16]]);
+        }
+        assert.deepEqual(densities, [[Math.round(dpi / 0.0254), Math.round(dpi / 0.0254), 1]]);
+    }
     await page.waitForSelector('#export-panel', { state: 'hidden' });
     assert.deepEqual(await page.evaluate(() => [map.getCenter(), map.getZoom(), map.getSize()]), before);
 }
@@ -62,6 +74,10 @@ try {
     await click('export-image-btn');
     await click('export-screen');
     assert.equal(await page.inputValue('#export-paper'), 'a4l');
+    await page.selectOption('#export-dpi', '200');
+    await exportPng('paper-density', 2339, 1654, 200);
+
+    await click('export-image-btn');
     for (const [format, w, h] of [
         ['classic', 1600, 1200], ['square', 1080, 1080], ['portrait', 1200, 1600],
         ['tall', 1080, 1920], ['wide', 1920, 1080]
@@ -116,6 +132,12 @@ try {
     await page.evaluate(() => { window.modernScreenshot = null; });
     await exportPng('fallback', 1357, 763);
     console.log('PASS custom pixels, invalid size recovery, JSON view recall and fallback renderer');
+
+    await click('export-image-btn');
+    await page.selectOption('#export-paper', 'a3l');
+    await page.selectOption('#export-dpi', '150');
+    await exportPng('fallback-density', 2480, 1754, 150);
+    console.log('PASS A4 and A3 paper density metadata and checksums in both PNG renderers');
 
     for (const [width, height] of [[375, 812], [320, 580], [844, 390]]) {
         await page.setViewportSize({ width, height });

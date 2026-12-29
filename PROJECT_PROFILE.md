@@ -38,7 +38,7 @@ npm install
 npx playwright install chromium
 npm test
 ```
-`npm test` serves the repository root on 127.0.0.1:8765 and runs suites `01`–`23` in order. Each run creates its own `tests/e2e/.output/run-*` directory. Keep screenshots, demonstration files and review exports under `output/` out of commits.
+`npm test` serves the repository root on 127.0.0.1:8765 and runs suites `01`–`24` in order. Each run creates its own `tests/e2e/.output/run-*` directory. Keep screenshots, demonstration files and review exports under `output/` out of commits.
 
 ## Architecture / invariants
 - One page, one script. Leaflet layers (`markers`, `drawnItems`) and survey state use `serializeProject()` / `loadProject()` for files, autosave and undo/redo. File and autosave reads go through `openSavedProject()` to guard against unrelated JSON and roll back incomplete loads.
@@ -57,14 +57,14 @@ npm test
 - Save/open round trip of every feature type, plus opening original-format files.
 - Survey types, auto codes, legend (included in exports), CSV export/import round trip, KML export.
 - Quick pin mode, optional names, undo/redo, autosave restore.
-- Full-screen export ("เต็มจอ") uses viewport pixels. For paper, preset and custom images, check clipped TMC diagrams and labels before capture. Restore the map, history and autosave after export or cancellation. Apply temporary layout changes to the main map only on explicit request.
+- Full-screen export ("เต็มจอ") uses viewport pixels. Paper PNGs use the selected print density. Check visible pins, labels, TMC diagrams and numbered badges for clipping and overlap before capture. Respect manual layout locks when arranging on zoom. Restore the map, history and autosave after export or cancellation. Apply temporary layout changes to the main map only on explicit request.
 - Import TMC tables from CSV, TSV and XLSX, keep directed movements distinct, and restore scenarios and saved views. Batch exports must retain image order and restore project state on failure or cancellation.
 
 ## Important paths
 - App: `index.html`, `script.js`, `style.css`
 - Old-link redirect: `classic/index.html`
 - User guide (Thai): `docs/APP_GUIDE.md`
-- Browser tests: `tests/e2e/` (`run.mjs`, `toolbar.mjs`, `fixtures/`). Suites 01–08 cover core mapping and basemaps, 09–15 cover survey data, GIS, reporting and routing, and 16–23 cover TMC, scenarios, mobile controls and export layouts.
+- Browser tests: `tests/e2e/` (`run.mjs`, `toolbar.mjs`, `fixtures/`). Suites 01–08 cover core mapping and basemaps, 09–15 cover survey data, GIS, reporting and routing, and 16–24 cover TMC, scenarios, mobile controls and export layouts.
 - Engineering workflow docs: `docs/development/`
 - v2 source and docs: branch `archive/v2-vite`
 

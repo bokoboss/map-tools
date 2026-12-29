@@ -24,7 +24,7 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/regular/style.css">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/fill/style.css">
     <!-- ?v= forces browsers to fetch new files after each release (GitHub Pages caches 10 minutes). Bump on every release. -->
-    <link rel="stylesheet" href="style.css?v=20261229-7">
+    <link rel="stylesheet" href="style.css?v=20261229-8">
 
 </head>
 <body class="overflow-hidden">
@@ -53,7 +53,10 @@
         </div>
         <div id="export-settings">
             <div id="export-layout">
-                <span>จัดหมุด วง และป้ายเฉพาะภาพนี้</span>
+                <div class="layout-options">
+                    <label><input type="checkbox" id="frame-auto-zoom"> จัดใหม่เมื่อซูม</label>
+                    <label><input type="checkbox" id="frame-lock-manual" checked> ล็อกป้ายและวงที่ลากเอง</label>
+                </div>
                 <button type="button" class="export-btn-secondary" id="apply-layout">ใช้กับแผนที่หลัก</button>
             </div>
             <div class="export-format">
@@ -125,13 +128,14 @@
         <button id="basemap-dismiss" aria-label="ปิดคำเตือนแผนที่">×</button>
     </aside>
     <dialog id="crop-warning" class="decision" aria-labelledby="crop-title">
-        <h3 id="crop-title">มีหมุด วง หรือป้ายแสดงไม่ครบในกรอบ</h3>
+        <h3 id="crop-title">ตรวจภาพก่อนส่งออก</h3>
+        <p id="crop-summary" hidden></p>
         <p id="crop-context"></p>
         <ul id="crop-items"></ul>
         <form method="dialog">
-            <button value="fit" class="export-btn-primary" autofocus>จัดให้พอดี</button>
-            <button value="edit" class="export-btn-secondary">กลับไปแก้</button>
-            <button value="keep" class="export-btn-secondary">ส่งตามกรอบเดิม</button>
+            <button value="fit" class="export-btn-primary" autofocus>จัดให้อัตโนมัติ</button>
+            <button value="edit" class="export-btn-secondary">กลับไปแก้ไข</button>
+            <button value="keep" class="export-btn-secondary">ส่งออกตามเดิม</button>
         </form>
     </dialog>
     <dialog id="export-warning" aria-labelledby="export-warning-title">
@@ -301,6 +305,10 @@
                 <button id="view-add" class="primary">จำหน้าจอ</button>
                 <button id="view-frame">จัดกรอบกระดาษ</button>
                 <button id="arrange-map">จัดหมุด วง และป้ายอัตโนมัติ</button>
+            </div>
+            <div class="work-actions">
+                <label class="survey-line"><input type="checkbox" id="map-auto-zoom"> จัดใหม่เมื่อซูม</label>
+                <label class="survey-line"><input type="checkbox" id="map-lock-manual" checked> ล็อกป้ายและวงที่ลากเอง</label>
             </div>
             <div id="view-list"></div>
             <details class="work-box" open>
@@ -853,7 +861,7 @@
          (The former leaflet-geometryutil@0.10.1/dist/... URL does not exist and always returned 404.) -->
 
     <!-- Link to your custom JS file. 'defer' makes it run after the HTML is parsed. -->
-    <script src="script.js?v=20261229-7" defer></script>
+    <script src="script.js?v=20261229-8" defer></script>
 
 </body>
 </html>
