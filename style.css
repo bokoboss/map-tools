@@ -632,6 +632,7 @@ body.export-framing #basemap-warning:not([hidden]) { display: none; }
 .tmc-item small { display: block; color: #475569; font-size: 13px; font-weight: 400; }
 .tmc-legend { line-height: 1.6; max-width: 275px; }
 .survey-legend-row + .tmc-legend { border-top: 1px solid #dce4ef; padding-top: 6px; margin-top: 6px; }
+.pin-link { position: absolute; pointer-events: none; z-index: -1; }
 .tmc-leader { pointer-events: none; }
 .tmc-bubble { cursor: grab; border-radius: 48%; }
 .tmc-bubble:active { cursor: grabbing; }
@@ -1058,8 +1059,10 @@ body:not(.exporting, .export-framing) .leaflet-control-scale-line {
 }
 body:not(.exporting, .export-framing) .leaflet-bottom.leaflet-left .survey-legend { max-height: 30dvh; overflow: auto; margin-bottom: 52px; }
 .survey-marker-icon>i { display: none; }
-body:not(.exporting, .export-framing, :has(.inspector:not(.hidden))) .survey-marker-icon:has(.ph-car)>svg { display: none; }
-body:not(.exporting, .export-framing, :has(.inspector:not(.hidden))) .survey-marker-icon i {
+/* Arranged symbols and labels keep the report dimensions when a layout
+   moves between a saved view, the workspace and the export frame. */
+body:not(.exporting, .export-framing, :has(.inspector:not(.hidden))) .survey-marker-icon:not(.arranged):has(.ph-car)>svg { display: none; }
+body:not(.exporting, .export-framing, :has(.inspector:not(.hidden))) .survey-marker-icon:not(.arranged) i {
     position: absolute;
     display: block;
     left: 50%;
@@ -1086,7 +1089,7 @@ body:not(.exporting, .export-framing) .leaflet-marker-icon.pin-active {
     z-index: 1001 !important;
 }
 body:not(.exporting, .export-framing) .leaflet-tooltip.pin-active-label { display: none; }
-body:not(.exporting, .export-framing, :has(.inspector:not(.hidden))) .leaflet-tooltip.pin-label {
+body:not(.exporting, .export-framing, :has(.inspector:not(.hidden))) .leaflet-tooltip.pin-label:not(.arranged) {
     font-size: 18px;
     line-height: 1.3;
     max-width: 245px;
@@ -1099,7 +1102,7 @@ body:not(.exporting, .export-framing, :has(.inspector:not(.hidden))) .leaflet-to
     color: var(--ink);
     margin-top: -12px;
 }
-body:not(.exporting, .export-framing, :has(.inspector:not(.hidden))) .leaflet-tooltip.tall-pin-label { margin-top: -44px; }
+body:not(.exporting, .export-framing, :has(.inspector:not(.hidden))) .leaflet-tooltip.tall-pin-label:not(.arranged) { margin-top: -44px; }
 
 /* Selected station */
 .pin-popup .leaflet-popup-content { margin: 11px 12px; max-width: none; font: 600 15px/1.4 Sarabun,sans-serif; width: 276px !important; }
@@ -1305,7 +1308,7 @@ body:has(#station-sheet:not([hidden])) #app-toast { top: 121px; bottom: auto; }
     body:has(.inspector:not(.hidden)) #header-actions { display: none; }
 }
 
-body:not(.exporting, .export-framing, :has(.inspector:not(.hidden))) .survey-marker-icon:has(.ph-map-pin):not(:has(.ph-car))>svg {
+body:not(.exporting, .export-framing, :has(.inspector:not(.hidden))) .survey-marker-icon:not(.arranged):has(.ph-map-pin):not(:has(.ph-car))>svg {
     display: block;
     position: absolute;
     top: -33px;

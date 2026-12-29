@@ -17,6 +17,23 @@ const click = async id => {
     await page.click('#' + id);
 };
 const state = () => page.evaluate(() => serializeProject().survey);
+// The marker container alone misses oversized pin art. Measure the painted
+// symbols, including the numbered end of each leader, in the same CSS pixels.
+async function checkLayout(expected) {
+    const result = await page.evaluate(() => {
+        const items = [...document.querySelectorAll('.tmc-bubble, .tmc-leader svg > circle')];
+        for (const m of markers) {
+            if (!map.hasLayer(m)) continue;
+            const tall = m.getElement().querySelector('.ph-map-pin');
+            items.push(tall?.offsetWidth ? tall : m.getElement(), m.getTooltip()?.getElement());
+        }
+        const boxes = items.map(el => el?.getBoundingClientRect()).filter(r => r?.width && r.height);
+        const hits = boxes.flatMap((a, i) => boxes.slice(i + 1).filter(b =>
+            a.top < b.bottom && a.bottom > b.top && a.left < b.right && a.right > b.left));
+        return { visible: boxes.length, overlaps: hits.length };
+    });
+    assert.deepEqual(result, { visible: expected, overlaps: 0 });
+}
 const download = async (id, filename) => {
     const [file] = await Promise.all([page.waitForEvent('download', { timeout: 45000 }), click(id)]);
     await file.saveAs(out + '/' + filename);
@@ -24,6 +41,7 @@ const download = async (id, filename) => {
 };
 try {
     await page.goto(process.env.BASE_URL);
+    await page.evaluate(() => document.fonts.ready);
     const prompt = text => page.once('dialog', d => d.accept(text));
     const snapshot = () => page.evaluate(() => ({
         survey: serializeProject().survey, markers: serializeProject().markers, centre: map.getCenter(),
@@ -48,12 +66,7 @@ try {
     assert.match(await page.innerText('#app-toast'), /ซูมเข้า/);
     const arranged = await state();
     assert.deepEqual(arranged.tmc.map(d => d.point), original.tmc.map(d => d.point));
-    const collisions = await page.evaluate(() => {
-        const boxes = [...document.querySelectorAll('.tmc-bubble, .pin-label')].map(el => el.getBoundingClientRect());
-        return boxes.some((r, i) => boxes.slice(i+1).some(s =>
-            r.top < s.bottom && r.bottom > s.top && r.left < s.right && r.right > s.left));
-    });
-    assert.equal(collisions, false);
+    await checkLayout(8);
     await page.keyboard.press('Control+z');
     assert.deepEqual((await state()).tmc, original.tmc);
     await page.keyboard.press('Control+y');
@@ -108,6 +121,7 @@ try {
     await page.fill('#export-title', 'พื้นที่ศึกษา');
     await page.evaluate(() => map.panBy([0, -120], { animate: false }));
     await click('arrange-frame');
+    await checkLayout(8);
     prompt('แผนหลัก');
     await click('save-frame');
     const saved = (await state()).views[0];
@@ -120,6 +134,7 @@ try {
     await click('tab-views');
     await page.locator('#view-list button').first().click();
     await page.waitForSelector('#export-frame');
+    await checkLayout(8);
     assert.ok(await page.evaluate(centre => {
         const frame = exportFrame.getBoundingClientRect();
         return !hiddenLayers.has('tmc') && map.latLngToContainerPoint(centre)
@@ -190,6 +205,41 @@ try {
     }
     await page.screenshot({ path: out + '/study-mobile.png' });
     console.log('PASS batch cancellation and narrow survey tabs');
+    await click('survey-close');
+    await page.setViewportSize({ width: 1360, height: 960 });
+    const pins = () => page.evaluate(() => serializeProject().markers);
+    await page.evaluate(() => {
+        const latlng = map.getCenter();
+        loadProject({
+            markers: ['general', 'general', 'mb', 'ped', 'od'].map((pointType, i) =>
+                ({ pointType, latlng, labelText: 'จุดทดสอบ ' + i })),
+            survey: { hidden: ['od'], locked: true }
+        });
+        recordHistory();
+    });
+    const initial = await pins();
+    await page.evaluate(() => arrangeSurvey(false));
+    const placed = await pins();
+    await checkLayout(8);
+    assert.deepEqual(placed.map(m => m.latlng), initial.map(m => m.latlng));
+    assert.deepEqual(placed.at(-1), initial.at(-1));
+    assert.ok(await page.evaluate(() => markers.filter(m => map.hasLayer(m)).every(m => !m.dragging.enabled())));
+    await page.evaluate(() => arrangeSurvey(false));
+    assert.deepEqual(await pins(), placed);
+    await page.keyboard.press('Control+z');
+    assert.deepEqual(await pins(), initial);
+    await page.keyboard.press('Control+y');
+    assert.deepEqual(await pins(), placed);
+    await checkLayout(8);
+    await page.evaluate(() => getEl('reset-labels').click());
+    assert.deepEqual(await pins(), initial);
+    await click('export-image-btn');
+    await page.selectOption('#export-paper', 'a3l');
+    await click('arrange-frame');
+    await checkLayout(8);
+    await click('export-cancel-btn');
+    assert.deepEqual(await pins(), initial);
+    console.log('PASS coincident locked pins, hidden layer, stable repeat arrangement, undo, redo and reset');
     assert.deepEqual(errors, []);
 } finally {
     await browser.close();
