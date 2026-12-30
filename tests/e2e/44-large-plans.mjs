@@ -6,7 +6,7 @@ import { clickTool } from './toolbar.mjs';
 
 // A valid one-pixel PNG with a tEXt chunk sized to reach the exact upload limit.
 function planPng(mib) {
-    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=', 'base64');
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=', 'base64');
     const chunk = Buffer.alloc(mib * 1024 * 1024 - png.length, 65);
     chunk.writeUInt32BE(chunk.length - 12);
     chunk.write('tEXtDescription\0', 4);

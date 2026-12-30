@@ -96,8 +96,18 @@ try {
     const legacy = await state();
     assert.notDeepEqual(legacy.markers[0].latlng, at);
     assert.deepEqual(legacy.survey.tmc[0].point, legacy.markers[0].latlng);
-    assert.deepEqual(errors, []);
     console.log('PASS an unambiguous legacy TMC pin and diagram move together');
+
+    await upload({ markers: [{ ...marker, code: 'TMC-02' }, marker],
+        survey: { tmc: [{ ...independent, point: at }] } });
+    await page.waitForFunction(() => markers.length === 2);
+    await dragPin();
+    const ambiguous = await state();
+    assert.ok(ambiguous.markers.some(m => m.latlng.lat !== at.lat));
+    assert.deepEqual(ambiguous.survey.tmc[0].point, at);
+    assert.equal(ambiguous.survey.tmc[0].pinId, undefined);
+    assert.deepEqual(errors, []);
+    console.log('PASS overlapping legacy pins leave an ambiguous diagram in its original position');
 } finally {
     await browser.close();
 }
