@@ -38,7 +38,7 @@ npm install
 npx playwright install chromium
 npm test
 ```
-`npm test` serves the repository root on 127.0.0.1:8765 and runs suites `01`–`40` in order. Each run creates its own `tests/e2e/.output/run-*` directory. Keep screenshots, demonstration files and review exports under `output/` out of commits.
+`npm test` serves the repository root on 127.0.0.1:8765 and runs suites `01`–`41` in order. Each run creates its own `tests/e2e/.output/run-*` directory. Keep screenshots, demonstration files and review exports under `output/` out of commits.
 
 ## Architecture / invariants
 - One page, one script. Leaflet layers (`markers`, `drawnItems`) and survey state use `serializeProject()` / `loadProject()` for files, autosave and undo/redo. File and autosave reads go through `openSavedProject()` to guard against unrelated JSON and roll back incomplete loads.
@@ -50,6 +50,7 @@ npm test
 - A per-diagram `layoutLocked` flag protects size and pixel offsets independently of the automatic layout preference. The map and saved views retain optional `layout.vectorStyle` overrides. Restore original provider layers and credits when resetting or switching maps.
 - All user, file, geocoder and CSV text is escaped before it reaches HTML.
 - Autosave key `map-tools-classic:autosave` in localStorage. Retry failed writes and preserve unreadable backups on startup. The latest unreadable original is copied to `map-tools-classic:autosave:recovery` before replacing it with a new project. The report template uses a separate key, `map-tools-classic:report-template`.
+- Use Web Locks where available to keep one autosave writer per origin. Compare the stored value with the last read or successful write before replacing or clearing it. On conflict, pause automatic writes until reload and allow a JSON download of the current tab.
 - Undo/redo uses whole-project snapshots (100 steps, in memory only).
 - Paper export resizes the map container onto the on-screen frame, captures, then restores the exact view (`setView … reset: true`).
 - Vector basemaps need `preserveDrawingBuffer`; paper export temporarily raises the MapLibre pixel ratio and restores it.
@@ -67,6 +68,7 @@ npm test
 - Old-link redirect: `classic/index.html`
 - User guide (Thai): `docs/APP_GUIDE.md`
 - Browser tests: `tests/e2e/` (`run.mjs`, `toolbar.mjs`, `fixtures/`). Suites 01–08 cover core mapping and basemaps, 09–15 cover survey data, GIS, reporting and routing, 16–24 cover TMC, scenarios, mobile controls and export layouts, 25–28 cover TMC entry and totals, legend placement, basemap fading and pre-export review, 29–31 cover legend content, TMC import review and PDF reports, and 32–36 cover scenario comparison, movement audits, vector styling, searchable sheets and aligned diagrams. Suites 37–40 exercise the main tools, site plans, survey panels, export cancellation, scenarios and project recovery through the UI.
+- Suite 41 covers delimited traffic counts, untrusted radius IDs and cross-tab autosave conflicts.
 - Engineering workflow docs: `docs/development/`
 - v2 source and docs: branch `archive/v2-vite`
 
