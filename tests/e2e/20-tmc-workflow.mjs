@@ -128,9 +128,15 @@ try {
     await paste(['id,from,to,am', '1,N,N,25']);
     assert.match(await page.innerText('#tmc-feedback'), /ตรง/);
     await paste(['id,from,to,am', '1,N,S,', '1,S,N,']);
-    assert.match(await page.innerText('#tmc-feedback'), /ไม่มีปริมาณ/);
+    assert.ok(await page.isChecked('#tmc-import-keep'));
+    await click('tmc-import-clear');
+    assert.match(await page.innerText('#tmc-import-error'), /ไม่มีปริมาณ/);
+    assert.ok(await page.isDisabled('#tmc-import-apply'));
+    await click('tmc-import-cancel');
     assert.deepEqual(await state(), before);
     await paste(['id,lat,lng,geometry,from,to,am', '2,13.754,100.506,segment,N,S,148']);
+    await click('tmc-import-apply');
+    await page.waitForFunction(() => getEl('tmc-feedback').textContent.startsWith('นำเข้าแล้ว'));
     assert.equal((await state()).length, 2);
     await page.locator('#survey-tmc summary').nth(1).click();
     await page.selectOption('#balance-out', '1,2');

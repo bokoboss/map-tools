@@ -24,7 +24,7 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/regular/style.css">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/fill/style.css">
     <!-- ?v= forces browsers to fetch new files after each release (GitHub Pages caches 10 minutes). Bump on every release. -->
-    <link rel="stylesheet" href="style.css?v=20261230-1">
+    <link rel="stylesheet" href="style.css?v=20261230-6">
 
 </head>
 <body class="overflow-hidden">
@@ -35,11 +35,34 @@
     <!-- Report export: frame over the map + options panel (map stays pannable) -->
     <div id="export-frame" class="hidden"></div>
     <div id="legend-sizer" popover role="group" aria-label="จัดคำอธิบายสัญลักษณ์">
-        <label for="legend-size">ขนาด</label>
-        <input id="legend-size" type="range" min="50" max="200" step="5" aria-describedby="legend-percent" autofocus>
-        <output id="legend-percent" for="legend-size"></output>
-        <button type="button" id="legend-reset" title="คืนขนาดและตำแหน่งเดิม">คืนค่าเดิม</button>
-        <button type="button" popovertarget="legend-sizer" popovertargetaction="hide" aria-label="ปรับคำอธิบายเสร็จแล้ว">✓</button>
+        <div class="legend-tools">
+            <label for="legend-size">ขนาด</label>
+            <input id="legend-size" type="range" min="50" max="200" step="5" aria-describedby="legend-percent" autofocus>
+            <output id="legend-percent" for="legend-size"></output>
+            <button type="button" id="legend-reset" title="คืนตำแหน่ง ขนาด ชื่อ และรูปแบบเดิม">คืนค่าเดิม</button>
+            <button type="button" popovertarget="legend-sizer" popovertargetaction="hide" aria-label="ปรับคำอธิบายเสร็จแล้ว">✓</button>
+        </div>
+        <details id="legend-options">
+            <summary>ขอบเขต รูปแบบ และลำดับรายการ</summary>
+            <div class="legend-fields">
+                <label>แสดงรายการจาก
+                    <select id="legend-scope">
+                        <option value="project">ทั้งโปรเจกต์</option>
+                        <option value="frame">เฉพาะในกรอบภาพ</option>
+                    </select>
+                </label>
+                <label class="legend-check"><input type="checkbox" id="legend-counts"> แสดงจำนวนจุด</label>
+                <label>จำนวนคอลัมน์<select id="legend-columns"><option>1</option><option>2</option></select></label>
+                <label>ตัวอักษร (px)<input type="number" min="10" max="26" step="1" id="legend-font"></label>
+                <label>สีพื้นหลัง<input type="color" id="legend-background"></label>
+                <label>ความทึบ <output for="legend-opacity" id="legend-alpha"></output>
+                    <input type="range" min="0" max="100" step="5" id="legend-opacity">
+                </label>
+            </div>
+            <label>หัวข้อ<input id="legend-heading" type="text" maxlength="60" placeholder="คำอธิบายสัญลักษณ์"></label>
+            <p>แก้ชื่อและเลื่อนลำดับได้ ภาพจะแสดงเฉพาะชั้นข้อมูลที่เปิดอยู่</p>
+            <div id="legend-entries"></div>
+        </details>
     </div>
     <div id="export-panel" class="hidden" role="dialog" aria-labelledby="export-panel-title">
         <div class="export-panel-head">
@@ -56,12 +79,14 @@
                 <button id="report-check" type="button" class="export-btn-secondary" aria-haspopup="dialog">ตรวจภาพ<span id="report-count" hidden></span></button>
             </div>
             <button id="export-collapse" type="button" aria-expanded="true" aria-controls="export-settings" class="export-btn-secondary">ย่อแผง</button>
-            <button id="export-run-btn" type="button" class="export-btn-primary">ส่งออก PNG</button>
+            <button id="export-pdf" type="button" class="export-btn-secondary" aria-haspopup="dialog" aria-label="ดูตัวอย่างและส่งออก PDF" title="ดูตัวอย่างและส่งออก PDF"><span>ดู </span>PDF</button>
+            <button id="export-run-btn" type="button" class="export-btn-primary" aria-label="ส่งออก PNG"><span>ส่งออก </span>PNG</button>
             <button id="export-cancel-btn" type="button" class="export-btn-secondary" aria-label="ปิดการส่งออก" title="ปิดการส่งออก">×</button>
         </div>
         <div id="export-settings">
             <div id="export-layout">
                 <div class="layout-options">
+                    <button id="frame-align" class="export-btn-secondary" hidden>จัดแนววง</button>
                     <label><input type="checkbox" id="frame-auto-zoom"> จัดใหม่เมื่อซูม</label>
                     <label><input type="checkbox" id="frame-lock-manual" checked> ล็อกป้ายและวงที่ลากเอง</label>
                 </div>
@@ -109,7 +134,7 @@
                 <label><input type="checkbox" id="export-scale" checked> มาตราส่วน</label>
                 <div class="export-legend-options">
                     <label><input type="checkbox" id="export-legend" checked> คำอธิบายสัญลักษณ์</label>
-                    <button type="button" id="export-legend-edit" popovertarget="legend-sizer" aria-label="ปรับขนาดคำอธิบายสัญลักษณ์" title="ปรับขนาดคำอธิบายสัญลักษณ์"><i class="ph ph-sliders-horizontal" aria-hidden="true"></i></button>
+                    <button type="button" id="export-legend-edit" popovertarget="legend-sizer" aria-label="ตั้งค่าคำอธิบายสัญลักษณ์" title="ตั้งค่าคำอธิบายสัญลักษณ์"><i class="ph ph-sliders-horizontal" aria-hidden="true"></i></button>
                 </div>
                 <label><input type="checkbox" id="export-labels" checked> ป้ายชื่อหมุด</label>
                 <div class="base-fade">
@@ -119,8 +144,12 @@
                 </div>
             </div>
             <details id="report-template">
-                <summary>แม่แบบรายงาน · โครงการ เลขรูป และโลโก้</summary>
+                <summary>แม่แบบรายงาน · โครงการ โลโก้ และกรอบแบบ PDF</summary>
                 <div class="export-grid">
+                    <label for="report-templates">เลือกแม่แบบ</label>
+                    <select id="report-templates"><option value="">แม่แบบใหม่</option></select>
+                    <label for="report-name">ชื่อแม่แบบ</label>
+                    <input id="report-name" type="text" maxlength="64" placeholder="เปลี่ยนชื่อเพื่อบันทึกฉบับใหม่">
                     <label for="report-project">โครงการ</label>
                     <input id="report-project" type="text" maxlength="140">
                     <label for="report-figure">เลขรูป</label>
@@ -131,8 +160,24 @@
                 <div class="report-buttons">
                     <img id="report-preview" hidden alt="โลโก้รายงาน">
                     <button id="report-remove" class="export-btn-secondary" hidden>ลบโลโก้</button>
+                </div>
+                <div class="export-checks">
+                    <label><input id="report-frame" type="checkbox" checked> กรอบและตารางลงนามสำหรับ PDF</label>
+                </div>
+                <div id="report-block" class="export-grid">
+                    <label for="report-company">บริษัท / หน่วยงาน</label>
+                    <input id="report-company" type="text" maxlength="100">
+                    <label for="report-author">ผู้จัดทำ</label>
+                    <input id="report-author" type="text" maxlength="60">
+                    <label for="report-reviewer">ผู้ตรวจสอบ</label>
+                    <input id="report-reviewer" type="text" maxlength="60">
+                    <label for="report-drawing">เลขที่แบบ</label>
+                    <input id="report-drawing" type="text" maxlength="32">
+                </div>
+                <div class="report-buttons">
                     <button id="report-save" class="export-btn-primary">บันทึกแม่แบบในเครื่อง</button>
-                    <button id="report-clear" class="export-btn-secondary">ล้างแม่แบบ</button>
+                    <button id="report-clear" class="export-btn-secondary">ล้างช่องกรอก</button>
+                    <button id="report-delete" class="export-btn-secondary" disabled>ลบแม่แบบ</button>
                 </div>
                 <p id="report-message" role="status"></p>
             </details>
@@ -143,6 +188,29 @@
         <button id="basemap-alternative" class="export-btn-secondary"></button>
         <button id="basemap-dismiss" aria-label="ปิดคำเตือนแผนที่">×</button>
     </aside>
+    <dialog id="pdf-preview" aria-labelledby="pdf-heading" aria-describedby="pdf-details">
+        <header>
+            <div>
+                <h3 id="pdf-heading">ตัวอย่าง PDF</h3>
+                <p id="pdf-details" role="status"></p>
+            </div>
+            <button type="button" id="pdf-fit" class="export-btn-secondary" aria-pressed="false" aria-controls="pdf-image">ขยาย</button>
+            <button type="button" id="pdf-close" aria-label="ปิดตัวอย่าง PDF" title="ปิดตัวอย่าง PDF" autofocus>×</button>
+        </header>
+        <div id="pdf-sheet" tabindex="0" role="region" aria-label="ภาพตัวอย่างหน้ากระดาษ">
+            <img id="pdf-image" alt="">
+        </div>
+        <p id="pdf-error" role="alert"></p>
+        <footer>
+            <div id="pdf-navigation">
+                <button type="button" id="pdf-prev" class="export-btn-secondary" aria-label="หน้าก่อนหน้า"><i class="ph ph-caret-left"></i></button>
+                <select id="pdf-page" aria-label="เลือกหน้า"></select>
+                <button type="button" id="pdf-next" class="export-btn-secondary" aria-label="หน้าถัดไป"><i class="ph ph-caret-right"></i></button>
+            </div>
+            <button type="button" id="pdf-save" class="export-btn-primary"><i class="ph ph-download-simple" aria-hidden="true"></i> <span>ดาวน์โหลด PDF</span></button>
+        </footer>
+    </dialog>
+
     <dialog id="report-review" class="decision" aria-labelledby="review-title" aria-describedby="review-status">
         <header>
             <h3 id="review-title">ตรวจก่อนส่งออก</h3>
@@ -235,6 +303,7 @@
       <button id="save-btn"><i aria-hidden="true" class="ph ph-floppy-disk"></i>บันทึก</button>
     </div>
     <p id="save-status" role="status"></p>
+    <button id="restore-original" hidden><i aria-hidden="true" class="ph ph-download-simple"></i>ดาวน์โหลดไฟล์เดิมที่กู้ไม่ได้</button>
     <button id="add-pin-btn"><i aria-hidden="true" class="ph ph-map-pin-plus"></i>เพิ่มหมุดกลางแผนที่</button>
     <button id="import-csv-btn"><i aria-hidden="true" class="ph ph-download-simple"></i>นำเข้า CSV</button>
     <input type="file" id="import-csv-input" class="hidden" accept=".csv,text/csv">
@@ -318,6 +387,7 @@
             <label>ชื่อชุดใหม่หรือชื่อที่จะแก้ไข<input id="case-name" maxlength="60" list="case-presets" placeholder="เช่น ปีเปิดโครงการ"></label>
             <datalist id="case-presets">
                 <option value="ปัจจุบัน"></option><option value="อนาคต"></option><option value="ไม่มีโครงการ"></option>
+                <option value="ปีเปิดโครงการ"></option><option value="ปีอนาคต"></option>
                 <option value="มีโครงการ"></option><option value="ช่วงก่อสร้าง"></option>
             </datalist>
             <div class="work-actions">
@@ -325,6 +395,8 @@
                 <button id="case-rename">เปลี่ยนชื่อ</button><button class="danger" id="case-delete">ลบชุดนี้</button>
             </div>
             <p role="alert" id="case-error"></p>
+            <button type="button" id="case-compare" aria-haspopup="dialog" class="primary">เปรียบเทียบ TMC ก่อน–หลัง</button>
+            <p>ทำสำเนาแต่ละปีเพื่อใช้เลขวงและตำแหน่งเดียวกัน แล้วเลือกสองปีเพื่อดูผลต่างรายทิศ</p>
         </section>
         <section id="survey-views" hidden>
             <h3>มุมมองที่บันทึก</h3>
@@ -340,8 +412,8 @@
             </div>
             <div id="view-list"></div>
             <details class="work-box" open>
-                <summary>ส่งออก PNG เป็นชุด</summary>
-                <p>ติ๊กมุมมองด้านบนและสถานการณ์ด้านล่าง เลขรูปแสดงบนหน้ากระดาษและในชื่อไฟล์ ถ้าเปิดปริมาณรถตามถนน ให้เลือกช่วงเวลาที่ตรงกับตาราง</p>
+                <summary>ส่งออก PDF หรือ ZIP เป็นชุด</summary>
+                <p>เลือกมุมมอง สถานการณ์ และช่วงเวลา PDF ใช้กระดาษตามกรอบที่บันทึกไว้ ส่วนภาพเต็มจอและภาพที่กำหนดขนาดเป็นพิกเซลจะจัดลง A4 ถ้าเปิดปริมาณรถตามถนน ให้เลือกช่วงเวลาที่ตรงกับตาราง</p>
                 <div id="batch-cases"></div>
                 <div class="work-actions">
                     <label class="survey-line"><input type="checkbox" id="batch-am" checked> เช้า</label>
@@ -351,6 +423,7 @@
                 <label>เลขรูปเริ่มต้น<input type="number" id="batch-start" value="1" min="1" max="99999"></label>
                 <div class="work-actions">
                     <button type="button" id="batch-check" aria-haspopup="dialog">ตรวจทั้งชุด</button>
+                    <button type="button" id="batch-pdf" aria-haspopup="dialog">ดู PDF</button>
                     <button class="primary" id="batch-run">ส่งออก ZIP</button>
                 </div>
                 <p id="batch-error" role="alert"></p>
@@ -391,8 +464,22 @@
             <input type="range" id="map-base-fade" aria-label="ความจางของแผนที่พื้นหลัง" min="0" max="90" value="0">
             <output for="map-base-fade">0%</output>
         </div>
+        <p id="vector-hint">เลือกแผนที่ Vector เพื่อปรับสีและซ่อนรายละเอียด</p>
+        <details id="vector-style" hidden open>
+            <summary>ปรับแผนที่ Vector <span id="vector-name"></span></summary>
+            <label class="survey-line"><input type="checkbox" id="vector-hide-poi"> ซ่อนชื่อและไอคอนสถานที่ รวมร้านค้า</label>
+            <label class="survey-line"><input type="checkbox" id="vector-hide-buildings"> ซ่อนอาคารและเลขที่</label>
+            <label class="survey-line"><input type="checkbox" id="vector-main-roads"> แสดงเฉพาะถนนสายหลักและชื่อถนน</label>
+            <div class="vector-palette">
+                <label>สีถนน<input type="color" id="vector-road" value="#db9550"><span aria-hidden="true">เดิม</span></label>
+                <label>สีพื้นดิน<input type="color" id="vector-land" value="#faf7ee"><span aria-hidden="true">เดิม</span></label>
+                <label>สีน้ำ<input type="color" id="vector-water" value="#a4d5ed"><span aria-hidden="true">เดิม</span></label>
+            </div>
+            <button type="button" id="vector-reset">คืนรูปแบบเดิม</button>
+        </details>
         <div id="layer-options" role="group" aria-label="แผนที่พื้นหลัง"></div>
     </div>
+            <button type="button" id="map-legend-edit" popovertarget="legend-sizer">ตั้งค่าคำอธิบายสัญลักษณ์</button>
             <div class="survey-line"><h3>ชั้นข้อมูลที่แสดง</h3><button id="show-all-layers">แสดงทั้งหมด</button></div>
             <div id="survey-layers"></div>
             <label class="survey-line"><input type="checkbox" id="lock-pins"> ล็อกการลากหมุดทุกประเภท</label>
@@ -465,24 +552,31 @@
                 <button id="tmc-fit">ดูทุกวง</button>
                 <button id="tmc-pack">จัดให้พอดี</button>
                 <button id="tmc-size-all">ปรับทุกวง</button>
+                <button id="tmc-align">จัดแนว / ล็อกวง</button>
             </div>
             <p id="tmc-help">เลือกจุดบนแผนที่หรือหมุดสำรวจ จากนั้นเลือกรูปถนนและกรอกปริมาณรถ</p>
             <p class="case-caption"></p>
             <div id="tmc-list"></div>
             <details class="work-box">
                 <summary>ตาราง Excel และ CSV</summary>
-                <p>หนึ่งแถวต่อคู่ขาเข้า–ออก ใช้ ID เลขวง กดส่งออกเพื่อรับแม่แบบ ช่องว่างในคอลัมน์ปริมาณจะล้างค่านั้น</p>
+                <p>หนึ่งแถวต่อคู่ขาเข้า–ออก ใช้ ID เลขวง กดส่งออกเพื่อรับแม่แบบ ตรวจรายการและเลือกวิธีจัดการช่องว่างก่อนยืนยัน</p>
                 <div class="work-actions">
                     <button id="tmc-xlsx">ส่งออก Excel</button><button id="tmc-csv">ส่งออก CSV</button>
                 </div>
                 <label>เลือกไฟล์ .xlsx, .csv หรือ .tsv<input id="tmc-file" type="file" accept=".xlsx,.csv,.tsv"></label>
                 <label>หรือวางจาก Excel พร้อมหัวตาราง<textarea id="tmc-source" rows="4" placeholder="id,name,lat,lng,from,to,am,pm&#10;1,แยก ก,13.75,100.5,N,S,120,150"></textarea></label>
-                <button id="tmc-import" class="primary">นำเข้าตาราง</button>
+                <button id="tmc-import" class="primary" aria-haspopup="dialog">ตรวจตารางก่อนนำเข้า</button>
                 <p id="tmc-feedback" role="status"></p>
             </details>
             <details class="work-box">
-                <summary>ตรวจสมดุลระหว่างทางแยก</summary>
-                <p>เลือกขาออกจากแยกแรกและขาเข้าที่แยกถัดไปบนถนนเดียวกัน ใช้ปริมาณฐาน รวมกลับรถ ตรวจเช้าและเย็นแยกกัน</p>
+                <summary>ตรวจสมดุลระหว่างทางแยกและส่งออกข้อสังเกต</summary>
+                <p>ใช้ปริมาณฐานรวมกลับรถ ยกเว้นทิศที่ระบุว่าไม่มีหรือห้ามเลี้ยว เลือกขาออกและขาเข้าที่อยู่บนถนนเดียวกัน</p>
+                <div class="work-actions">
+                    <button type="button" id="balance-map">ดูทุกคู่บนแผนที่</button>
+                    <button type="button" id="tmc-audit-xlsx">ข้อสังเกต Excel</button>
+                </div>
+                <p>Excel ตรวจทุกจุดในสถานการณ์นี้ รวมช่องว่างของช่วงที่เลือก ปริมาณในทิศห้ามทุกชุด และสมดุลเช้า–เย็น</p>
+                <p id="tmc-audit-status" role="status"></p>
                 <label>ขาออก<select id="balance-out"></select></label>
                 <label>ขาเข้า<select id="balance-in"></select></label>
                 <label>เตือนเมื่อส่วนต่างเกิน (คัน/ชม.)<input id="balance-limit" type="number" min="0" step="1" value="0"></label>
@@ -581,7 +675,7 @@
             <div class="bg-gray-50 p-4 rounded-lg border mb-4">
                 <h4 id="radius-form-title" class="font-semibold text-gray-700 mb-2">เพิ่มวงรัศมีใหม่</h4>
                 <label for="radius-input" class="block text-sm text-gray-600 mb-1">ระยะรัศมี (เมตร)</label>
-                <div class="flex items-center space-x-2">
+                <div class="radius-fields flex items-center gap-2">
                     <input type="number" id="radius-input" class="w-full p-2 text-sm border border-gray-300 rounded-lg" placeholder="เช่น 100" step="any" min="0">
                     <button id="radius-color-selector" aria-label="เลือกสีวงรัศมี" class="h-11 w-12 rounded-lg border border-gray-300 flex-shrink-0"></button>
                     <button id="add-radius-btn" class="bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2 px-4 rounded-lg text-sm">เพิ่ม</button>
@@ -601,31 +695,33 @@
     <div id="color-picker-modal" class="hidden fixed inset-0 bg-gray-800 bg-opacity-75 z-[4000] flex items-center justify-center p-4">
         <div class="modal-content bg-white p-5 rounded-lg ui-raised border border-gray-200 w-full max-w-xs">
             <h3 class="text-lg font-semibold text-gray-800 mb-3">เลือกสี</h3>
-            <div class="flex justify-center mb-3 color-picker-wrapper">
-                <div id="color-picker-widget"></div>
-            </div>
-            <div class="mb-3 border-t pt-3">
-                <p class="text-xs font-medium text-gray-600 mb-2">สีที่ใช้บ่อย:</p>
-                <div id="preset-palette" class="grid grid-cols-6 gap-2">
-                    <!-- Preset swatches will be added here by JS -->
+            <div class="overflow-y-auto">
+                <div class="flex justify-center mb-3 color-picker-wrapper">
+                    <div id="color-picker-widget"></div>
                 </div>
-            </div>
-            <div class="space-y-2 text-xs">
-                <div class="flex items-center space-x-2">
-                    <label for="hex-input" class="font-semibold text-gray-700 w-10">HEX</label>
-                    <input type="text" id="hex-input" class="w-full p-1 border rounded-md text-xs">
+                <div class="mb-3 border-t pt-3">
+                    <p class="text-xs font-medium text-gray-600 mb-2">สีที่ใช้บ่อย:</p>
+                    <div id="preset-palette" class="grid grid-cols-6 gap-2">
+                        <!-- Preset swatches will be added here by JS -->
+                    </div>
                 </div>
-                <div class="flex items-center space-x-2">
-                    <label class="font-semibold text-gray-700 w-10">RGB</label>
-                    <input type="number" id="rgb-r-input" aria-label="RGB แดง (0–255)" class="w-full p-1 border rounded-md text-xs" min="0" max="255">
-                    <input type="number" id="rgb-g-input" aria-label="RGB เขียว (0–255)" class="w-full p-1 border rounded-md text-xs" min="0" max="255">
-                    <input type="number" id="rgb-b-input" aria-label="RGB น้ำเงิน (0–255)" class="w-full p-1 border rounded-md text-xs" min="0" max="255">
-                </div>
-                 <div class="flex items-center space-x-2">
-                    <label class="font-semibold text-gray-700 w-10">HSL</label>
-                    <input type="number" id="hsl-h-input" aria-label="HSL Hue (0–360)" class="w-full p-1 border rounded-md text-xs" min="0" max="360">
-                    <input type="number" id="hsl-s-input" aria-label="HSL Saturation (%)" class="w-full p-1 border rounded-md text-xs" min="0" max="100">
-                    <input type="number" id="hsl-l-input" aria-label="HSL Lightness (%)" class="w-full p-1 border rounded-md text-xs" min="0" max="100">
+                <div class="space-y-2 text-xs">
+                    <div class="flex items-center space-x-2">
+                        <label for="hex-input" class="font-semibold text-gray-700 w-10">HEX</label>
+                        <input type="text" id="hex-input" class="w-full p-1 border rounded-md text-xs">
+                    </div>
+                    <div class="flex items-center space-x-2">
+                        <label class="font-semibold text-gray-700 w-10">RGB</label>
+                        <input type="number" id="rgb-r-input" aria-label="RGB แดง (0–255)" class="w-full p-1 border rounded-md text-xs" min="0" max="255">
+                        <input type="number" id="rgb-g-input" aria-label="RGB เขียว (0–255)" class="w-full p-1 border rounded-md text-xs" min="0" max="255">
+                        <input type="number" id="rgb-b-input" aria-label="RGB น้ำเงิน (0–255)" class="w-full p-1 border rounded-md text-xs" min="0" max="255">
+                    </div>
+                    <div class="flex items-center space-x-2">
+                        <label class="font-semibold text-gray-700 w-10">HSL</label>
+                        <input type="number" id="hsl-h-input" aria-label="HSL Hue (0–360)" class="w-full p-1 border rounded-md text-xs" min="0" max="360">
+                        <input type="number" id="hsl-s-input" aria-label="HSL Saturation (%)" class="w-full p-1 border rounded-md text-xs" min="0" max="100">
+                        <input type="number" id="hsl-l-input" aria-label="HSL Lightness (%)" class="w-full p-1 border rounded-md text-xs" min="0" max="100">
+                    </div>
                 </div>
             </div>
             <div class="mt-4 flex justify-end space-x-3">
@@ -754,7 +850,7 @@
 
                 <div>
                     <h4 class="text-lg font-semibold text-gray-800 mb-2">🛠️ 3. การใช้เครื่องมือ (Tool Panel)</h4>
-                    <p>ใช้แถบด้านล่างสำหรับวาดและปักหมุด กด Map Tools เพื่อเปิดหรือบันทึกไฟล์ นำเข้า CSV หรือส่งออก CSV และ KML กด ส่งออก ที่มุมขวาบนเพื่อบันทึกภาพ PNG</p>
+                    <p>ใช้แถบด้านล่างสำหรับวาดและปักหมุด กด Map Tools เพื่อเปิดหรือบันทึกไฟล์ นำเข้า CSV หรือส่งออก CSV และ KML กด ส่งออก ที่มุมขวาบนเพื่อบันทึกภาพ PNG หรือดูตัวอย่างและดาวน์โหลด PDF</p>
                     <ul class="list-disc list-inside space-y-1 mt-1">
                         <li><b>เครื่องมือรูปทรง:</b> วาดเส้น, รูปหลายเหลี่ยม, วงกลม, สี่เหลี่ยม</li>
                         <li><b>เครื่องมือ Annotation:</b> วาดลูกศร, เพิ่มข้อความ</li>
@@ -777,7 +873,41 @@
 
 
     <div id="plan-edit" hidden>ลากกลางภาพเพื่อย้าย ลากมุมกรอบเพื่อย่อขยาย <button id="plan-done">เสร็จ</button></div>
+    <aside id="balance-bar" hidden aria-label="ตรวจสมดุลบนแผนที่">
+        <div><b>ขาออก → ขาเข้า (คัน/ชม.)</b><p id="balance-summary" role="status"></p></div>
+        <select id="balance-time" aria-label="ช่วงเวลาตรวจสมดุล"><option value="am">เช้า</option><option value="pm">เย็น</option></select>
+        <button type="button" id="balance-close">ปิด</button>
+    </aside>
     <dialog id="batch-progress" aria-labelledby="batch-status"><p id="batch-status" role="status"></p><button id="batch-stop">ยกเลิก</button></dialog>
+    <section id="align-panel" hidden aria-label="จัดแนวแผนภาพ TMC">
+        <div class="align-row">
+            <strong id="align-count">จัดแนว TMC</strong>
+            <button id="align-all">เลือกทั้งหมด</button>
+            <label><input type="checkbox" id="align-snap" checked> ดูดแนว</label>
+            <button id="align-done">เสร็จ</button>
+        </div>
+        <div id="align-items" role="group" aria-label="เลือกวง TMC"></div>
+        <div class="align-row">
+            <select id="align-mode" aria-label="ลักษณะการจัดแนว">
+                <option value="y">เรียงแถวแนวนอน</option>
+                <option value="x">เรียงแถวแนวตั้ง</option>
+                <option value="left">ขอบซ้ายตรงกัน</option>
+                <option value="right">ขอบขวาตรงกัน</option>
+                <option value="top">ขอบบนตรงกัน</option>
+                <option value="bottom">ขอบล่างตรงกัน</option>
+                <option value="space-x">เว้นช่องเท่ากันแนวนอน</option>
+                <option value="space-y">เว้นช่องเท่ากันแนวตั้ง</option>
+            </select>
+            <button id="align-apply">จัดแนว</button>
+            <input id="align-size" type="number" required min="120" max="720" step="1" aria-label="ขนาดวงเป็นพิกเซล">
+            <button id="align-equal">เท่ากัน</button>
+            <button id="align-lock">ล็อก</button>
+            <button id="align-unlock">ปลดล็อก</button>
+        </div>
+        <p id="align-note" role="status"></p>
+    </section>
+    <div id="align-guide-x" class="align-guide" aria-hidden="true" hidden></div>
+    <div id="align-guide-y" class="align-guide" aria-hidden="true" hidden></div>
     <div id="tmc-sizer" hidden role="group" aria-label="ปรับขนาดแผนภาพ">
         <div id="tmc-modes" role="group" aria-label="วิธีปรับทุกวง" hidden>
             <button type="button" id="tmc-equal">ขนาดเท่ากัน</button>
@@ -790,12 +920,75 @@
         <output id="tmc-scale-value" for="tmc-scale"></output>
         <button type="button" id="tmc-size-close" aria-label="ปรับขนาดเสร็จแล้ว">✓</button>
     </div>
+    <dialog id="comparison-review" aria-labelledby="comparison-heading">
+        <header>
+            <h3 id="comparison-heading">เปรียบเทียบ TMC ก่อน–หลัง</h3>
+            <button type="button" id="comparison-close" aria-label="ปิดการเปรียบเทียบ">×</button>
+        </header>
+        <div class="comparison-body">
+            <div class="comparison-options">
+                <label>ก่อน<select id="comparison-before" autofocus></select></label>
+                <button id="comparison-swap" type="button" class="export-btn-secondary" aria-label="สลับก่อนและหลัง" title="สลับก่อนและหลัง">⇄</button>
+                <label>หลัง<select id="comparison-after"></select></label>
+                <label>จุดสำรวจ<select id="comparison-point"></select></label>
+                <label>ช่วงเวลา<select id="comparison-period"><option value="am">เช้า</option><option value="pm">เย็น</option></select></label>
+            </div>
+            <p id="comparison-status" role="status"></p>
+            <div id="comparison-content" hidden>
+                <div id="comparison-charts"></div>
+                <p id="comparison-help">ใช้ปริมาณฐานหลังลบก่อน เฉพาะทิศที่มีข้อมูลครบทั้งสองชุด ยกเว้นทิศที่ไม่มีหรือห้ามเลี้ยว ถ้าค่าก่อนเป็น 0 จะแสดง – แทนเปอร์เซ็นต์</p>
+                <details open>
+                    <summary>รายละเอียดรายทิศ</summary>
+                    <table aria-describedby="comparison-help">
+                        <thead><tr><th scope="col">จาก → ไป</th><th scope="col">ก่อน</th><th scope="col">หลัง</th><th scope="col">ผลต่าง</th><th scope="col">เปลี่ยน (%)</th></tr></thead>
+                        <tbody id="comparison-rows"></tbody>
+                    </table>
+                </details>
+            </div>
+        </div>
+        <footer>
+            <p id="comparison-feedback" role="status"></p>
+            <select id="comparison-paper" aria-label="ขนาดกระดาษเปรียบเทียบแนวนอน">
+                <option value="a4l">A4</option><option value="a3l">A3</option>
+            </select>
+            <button id="comparison-pdf" type="button" class="export-btn-secondary" aria-haspopup="dialog">ดู PDF</button>
+            <button id="comparison-png" type="button" class="export-btn-primary">ดาวน์โหลด PNG</button>
+        </footer>
+    </dialog>
     <dialog id="tmc-large" aria-label="ตัวอย่างแผนภาพขนาดใหญ่">
         <div></div>
         <button type="button" id="tmc-large-zoom">ขยาย 2 เท่า</button>
         <button type="button" id="tmc-shrink" aria-label="กลับไปกรอกข้อมูล">ปิดตัวอย่าง</button>
     </dialog>
     <div id="tmc-place" hidden role="status">เลือกตำแหน่งบนแผนที่ <button id="tmc-stop">ยกเลิก</button></div>
+    <dialog id="tmc-import-review" class="decision" aria-labelledby="tmc-import-title" aria-describedby="tmc-import-case">
+        <header>
+            <h3 id="tmc-import-title">ตรวจตาราง TMC ก่อนนำเข้า</h3>
+            <p id="tmc-import-case"></p>
+            <fieldset>
+                <legend>เมื่อพบช่องว่าง</legend>
+                <label><input type="radio" name="tmc-blanks" id="tmc-import-keep" checked>คงค่าเดิม</label>
+                <label><input type="radio" name="tmc-blanks" id="tmc-import-clear">ล้างค่าเดิม</label>
+            </fieldset>
+            <p id="tmc-import-summary" role="status"></p>
+            <p id="tmc-import-error" role="alert"></p>
+        </header>
+        <div id="tmc-import-list" role="region" aria-label="รายการเปรียบเทียบ" tabindex="0">
+            <table aria-label="ข้อมูลก่อนและหลังนำเข้า">
+                <thead><tr><th scope="col">วง / ทิศ</th><th scope="col">ข้อมูล</th><th scope="col">เดิม</th><th scope="col">หลังนำเข้า</th></tr></thead>
+                <tbody></tbody>
+            </table>
+        </div>
+        <nav id="tmc-import-pages" aria-label="หน้ารายการเปรียบเทียบ" hidden>
+            <button type="button" id="tmc-import-prev">ก่อนหน้า</button>
+            <span id="tmc-import-page" role="status"></span>
+            <button type="button" id="tmc-import-next">ถัดไป</button>
+        </nav>
+        <form method="dialog">
+            <button id="tmc-import-cancel" value="cancel" class="export-btn-secondary" autofocus>ยกเลิก</button>
+            <button id="tmc-import-apply" value="apply" class="export-btn-primary">ยืนยันนำเข้า</button>
+        </form>
+    </dialog>
     <dialog id="tmc-discard" class="decision" aria-labelledby="tmc-discard-title">
         <h3 id="tmc-discard-title">ยังไม่ได้บันทึกการแก้ไข TMC</h3>
         <p>ถ้าทิ้งการแก้ไข ข้อมูลที่กรอกในครั้งนี้จะหายไป</p>
@@ -862,7 +1055,7 @@
                     <details class="work-box" id="tmc-totals">
                         <summary>ยอดเข้า–ออกแต่ละขา <span id="tmc-total-status" role="status"></span></summary>
                         <table>
-                            <caption>ปริมาณฐาน (คัน/ชม.) รวมเฉพาะช่องที่กรอก แตะยอดที่ขาดเพื่อกรอกช่องแรกที่ว่าง</caption>
+                            <caption>ปริมาณฐาน (คัน/ชม.) รวมเฉพาะช่องที่กรอกและนับได้ แตะยอดที่ขาดเพื่อกรอกช่องแรกที่ว่าง</caption>
                             <thead><tr><th scope="col">ขาถนน</th><th scope="col">เวลา</th><th scope="col">ขาเข้า</th><th scope="col">ขาออก</th></tr></thead>
                         </table>
                     </details>
@@ -876,11 +1069,13 @@
                         <p>เรียงจากซ้ายไปขวาเมื่อขับเข้าแยก เลือก 0 เพื่อซ่อนช่องจราจร</p>
                         <button type="button" id="arm-reset">คืนมุมมาตรฐาน</button>
                     </details>
+                    <p>แตะชื่อทิศทางเพื่อระบุว่าไม่มีหรือห้ามเลี้ยวทุกช่วงเวลา เก็บค่าเดิมไว้โดยไม่รวมยอดและไม่วาดลูกศร แตะซ้ำเพื่อนับอีกครั้ง</p>
                     <div id="tmc-inputs"></div>
                     <p id="tmc-key"></p>
                     <p>หน่วย คัน/ชม. เว้นว่างเพื่อซ่อนลูกศร กรอก 0 เพื่อแสดงค่าศูนย์ แตะลูกศรหรือตัวเลขบนผังเพื่อแก้ไข</p>
                 </div>
             </div>
+            <button type="button" id="tmc-conflict" hidden aria-live="polite"></button>
             <p id="tmc-error" role="alert"></p>
             <footer>
                 <button id="tmc-delete" type="button">ลบทางแยก</button>
@@ -906,7 +1101,7 @@
          (The former leaflet-geometryutil@0.10.1/dist/... URL does not exist and always returned 404.) -->
 
     <!-- Link to your custom JS file. 'defer' makes it run after the HTML is parsed. -->
-    <script src="script.js?v=20261230-1" defer></script>
+    <script src="script.js?v=20261230-6" defer></script>
 
 </body>
 </html>
