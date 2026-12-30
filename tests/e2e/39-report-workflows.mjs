@@ -73,11 +73,11 @@ try {
     await page.selectOption('#report-templates', 'แบบ B');
     assert.ok(!await page.isVisible('#report-preview'));
     assert.ok(!await page.isChecked('#report-frame'));
-    page.once('dialog', d => d.dismiss());
     await click('report-delete');
+    await page.click('#action-confirm [value=cancel]');
     assert.equal(await page.inputValue('#report-templates'), 'แบบ B');
-    page.once('dialog', d => d.accept());
     await click('report-delete');
+    await page.click('#action-confirm [value=accept]');
     assert.equal(await page.locator('#report-templates option').count(), 2);
     await click('report-template summary');
     console.log('PASS removing a logo, switching and clearing templates and cancelling deletion');
@@ -101,7 +101,13 @@ try {
     await views();
     page.once('dialog', d => d.accept('มือถือ'));
     await click('view-add');
+    page.once('dialog', d => d.accept('มือถือ'));
+    await click('view-add');
+    assert.match(await page.innerText('#action-title'), /บันทึกทับมุมมอง/);
+    await page.tap('#action-confirm [value=accept]');
+    assert.equal(await page.locator('#view-list input').count(), 1);
     await click('view-frame');
+    await click('export-collapse');
     await click('export-screen');
     assert.ok(await page.evaluate(() => keyFits(map.getContainer())));
     await click('export-screen');
@@ -137,8 +143,8 @@ try {
     await page.keyboard.press('Escape');
     await page.waitForSelector('#pdf-preview', { state: 'hidden' });
     assert.deepEqual(await page.evaluate(() => captures), [true, true, true, true]);
-    page.once('dialog', d => d.accept());
     await page.locator('#view-list .danger').last().click();
+    await page.click('#action-confirm [value=accept]');
     assert.equal(await page.locator('#view-list input').count(), 1);
     await click('survey-close');
     console.log('PASS narrow screen, legend order, batch numbering, preview escape and view removal');
@@ -148,6 +154,7 @@ try {
     await page.waitForSelector('#basemap-warning');
     await click('basemap-dismiss');
     await click('export-image-btn');
+    await click('export-collapse');
     await page.check('#frame-fade');
     await click('export-pdf');
     await page.waitForSelector('#export-warning[open]');

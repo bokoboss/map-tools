@@ -142,6 +142,7 @@ try {
     for (const [width, height] of [[375, 812], [320, 580], [844, 390]]) {
         await page.setViewportSize({ width, height });
         await page.tap('#export-image-btn');
+        await page.tap('#export-collapse');
         await page.selectOption('#export-paper', 'tall');
         assert.ok(await page.evaluate(() => ['export-panel', 'export-settings'].every(id => {
             const el = document.getElementById(id);

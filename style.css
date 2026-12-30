@@ -42,10 +42,29 @@ body {
 .color-picker-wrapper .iro__slider { border-radius: 8px; }
 .color-picker-wrapper .iro__wheel { border-width: 0; }
 .preset-swatch {
-    width: 24px; height: 24px; border-radius: 50%; cursor: pointer;
+    width: 100%; max-width: 44px; aspect-ratio: 1; border-radius: 50%; cursor: pointer;
     border: 2px solid #e5e7eb; transition: transform 0.2s;
 }
-.preset-swatch:hover { transform: scale(1.15); }
+.preset-swatch:hover { transform: scale(1.05); }
+.preset-swatch:focus-visible, #search-choices button:focus-visible, .shape-actions button:focus-visible {
+    outline: 3px solid #103e86; outline-offset: -3px; box-shadow: inset 0 0 0 5px white;
+}
+#hex-error { color: #b91c1c; font-size: 14px; }
+#hex-error:empty { display: none; }
+#hex-input[aria-invalid=true] { border-color: #b91c1c; }
+#confirm-color-btn:disabled { background: #64748b; cursor: not-allowed; }
+.shape-actions { display: flex; justify-content: space-around; gap: 4px; }
+.shape-actions button {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    font-size: 13px; white-space: nowrap; min-width: 44px; min-height: 48px;
+    padding: 4px 6px; gap: 3px; border-radius: 8px;
+}
+.shape-actions i { font-size: 20px; }
+.help-touch { display: none; }
+@media (max-width: 700px), (pointer: coarse) {
+    .help-mouse { display: none; }
+    .help-touch { display: block; }
+}
 
 /* Hide the default Leaflet.draw toolbar completely */
 .leaflet-draw { display: none; }
@@ -518,6 +537,9 @@ body.exporting .leaflet-control-zoom { display: none; }
    A block probe shifts legend rows, labels and the map credit below their baselines. */
 body.exporting > div > img[width="1"][height="1"] { display: inline; vertical-align: baseline; }
 body.export-framing:not(.exporting) #map .leaflet-control-zoom { position: fixed; right: 0; bottom: 0; }
+@media (max-width: 700px), (max-height: 520px) {
+    body.export-framing:not(.exporting) #map .leaflet-control-zoom { display: none; }
+}
 .survey-legend-row span { white-space: nowrap; }
 
 
@@ -549,6 +571,7 @@ body b, body strong { font-weight: 600; }
     grid-template-columns: minmax(0, 1fr) auto;
 }
 #radius-input { min-width: 0; }
+#radius-list button { min-width: 44px; min-height: 44px; }
 #radius-list + div { margin-top: 6px; }
 
 /* Tool panel: every action shows a visible label under its icon */
@@ -1235,9 +1258,14 @@ body:has(#tmc-sizer:not([hidden]), #align-panel:not([hidden])) #app-toast { visi
 #search-panel input::placeholder { color: #516078; opacity: 1; }
 #search-panel:focus-within { color: var(--blue); }
 #search-panel input:focus { outline: none; color: var(--ink); }
-#search-panel input:placeholder-shown+#perform-search-btn, #search-results:empty { display: none; }
+#search-panel input:placeholder-shown+#perform-search-btn, #search-results:has(#search-status:empty) { display: none; }
 #search-results {
     position: absolute;
+    z-index: 1;
+    color: var(--ink);
+    max-height: min(48dvh, 390px);
+    overflow: auto;
+    overscroll-behavior: contain;
     left: 0;
     right: 0;
     top: calc(100% + 18px);
@@ -1247,6 +1275,11 @@ body:has(#tmc-sizer:not([hidden]), #align-panel:not([hidden])) #app-toast { visi
     border-radius: 12px;
     box-shadow: var(--lift);
 }
+#controls-container #search-choices button {
+    width: 100%; padding: 8px; justify-content: flex-start; font-weight: 400;
+    white-space: normal; overflow-wrap: anywhere; text-align: left;
+}
+#search-status { padding: 0 8px; }
 #header-actions { flex: none; gap: 10px; white-space: nowrap; pointer-events: none; }
 #header-actions button { height: 46px; width: 48px; pointer-events: auto; }
 #header-actions #redo-btn:disabled { display: none; }
@@ -1429,7 +1462,6 @@ body:not(.exporting, .export-framing) .leaflet-bottom.leaflet-left .survey-legen
 .survey-marker-icon>i { display: none; }
 /* Arranged symbols and labels keep the report dimensions when a layout
    moves between a saved view, the workspace and the export frame. */
-body:not(.exporting, .export-framing, :has(.inspector:not(.hidden))) .survey-marker-icon:not(.arranged):has(.ph-car)>svg { display: none; }
 body:not(.exporting, .export-framing, :has(.inspector:not(.hidden))) .survey-marker-icon:not(.arranged) i {
     position: absolute;
     display: block;
@@ -1448,7 +1480,6 @@ body:not(.exporting, .export-framing, :has(.inspector:not(.hidden))) .survey-mar
     filter: drop-shadow(0 1px 1px #43577799) drop-shadow(0 3px 5px #18355c44);
     -webkit-text-stroke: 1px #9daec9;
 }
-body:not(.exporting, .export-framing, :has(.inspector:not(.hidden))) .survey-marker-icon .ph-car { font-size: 24px; transform: translate(-50%,-188%); background: white; }
 body:not(.exporting, .export-framing) .leaflet-marker-icon.pin-active {
     outline: 2px solid white;
     outline-offset: 6px;
@@ -1676,7 +1707,7 @@ body:has(#station-sheet:not([hidden])) #app-toast { top: 121px; bottom: auto; }
     body:has(.inspector:not(.hidden)) #header-actions { display: none; }
 }
 
-body:not(.exporting, .export-framing, :has(.inspector:not(.hidden))) .survey-marker-icon:not(.arranged):has(.ph-map-pin):not(:has(.ph-car))>svg {
+body:not(.exporting, .export-framing, :has(.inspector:not(.hidden))) .survey-marker-icon:not(.arranged):has(.ph-map-pin)>svg {
     display: block;
     position: absolute;
     top: -33px;

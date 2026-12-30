@@ -153,11 +153,11 @@ try {
     assert.equal(plan.angle, 90);
     assert.equal(plan.opacity, 66);
     await open('plan');
-    page.once('dialog', d => d.dismiss());
     await press('plan-remove');
+    await page.click('#action-confirm [value=cancel]');
     assert.deepEqual((await state()).survey.plan, plan);
-    page.once('dialog', d => d.accept());
     await press('plan-remove');
+    await page.click('#action-confirm [value=accept]');
     assert.ok(!(await state()).survey.plan);
     await page.keyboard.press('Control+z');
     assert.deepEqual((await state()).survey.plan, plan);

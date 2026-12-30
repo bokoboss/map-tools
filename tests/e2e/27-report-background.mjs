@@ -183,6 +183,7 @@ try {
     assert.ok(await page.locator('#layer-panel').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     await click('survey-close');
     await click('export-image-btn');
+    await click('export-collapse');
     assert.ok(await page.locator('#export-settings').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     assert.equal(await page.inputValue('#frame-base-fade'), '0');
     assert.deepEqual(errors, []);

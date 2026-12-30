@@ -32,6 +32,7 @@ const centre = () => page.evaluate(() => {
 });
 async function frame(paper = 'square') {
     await click('export-image-btn');
+    await click('export-collapse');
     await page.selectOption('#export-paper', paper);
     await centre();
 }

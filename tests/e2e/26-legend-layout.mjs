@@ -162,13 +162,14 @@ try {
     assert.deepEqual(await main(), beforeZip);
     console.log('PASS ZIP and full-screen PNG match the preview and preserve the main map');
 
+    // The debounced Leaflet moveend rebuilds the preview and would interrupt a touch drag.
+    await page.evaluate(() => { map.once('moveend', () => { window.mobileMapResized = true; }); });
     await page.setViewportSize({ width: 375, height: 812 });
-    // Chromium reports the new viewport before dispatching the resize event.
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+    await page.waitForFunction(() => window.mobileMapResized);
     await box(map);
     await page.tap('#export-image-btn');
     await page.tap('#export-screen');
-    await page.tap('#export-collapse');
+    assert.ok(!await page.isVisible('#export-settings'));
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await page.screenshot({ path: out + '/legend-mobile.png' });
     const mobile = await box(frame);

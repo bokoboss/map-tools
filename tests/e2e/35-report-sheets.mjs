@@ -43,10 +43,14 @@ try {
     await page.locator('#report-template summary').click();
     await click('report-clear');
     assert.equal(await page.locator('#report-templates option').count(), 4);
+    await page.fill('#report-name', 'แบบสำรวจ');
+    await click('report-save');
+    assert.match(await page.innerText('#action-message'), /แบบสำรวจ/);
+    await page.keyboard.press('Escape');
     await page.selectOption('#report-templates', 'แบบย่อ');
     assert.ok(!await page.isChecked('#report-frame'));
-    page.once('dialog', dialog => dialog.accept());
     await click('report-delete');
+    await page.click('#action-confirm [value=accept]');
     assert.equal(await page.locator('#report-templates option').count(), 3);
     await page.selectOption('#report-templates', 'แบบสำรวจ');
     assert.ok(await page.isChecked('#report-frame'));

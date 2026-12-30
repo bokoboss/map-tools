@@ -53,7 +53,10 @@ let colorPickerInstance = null;
 let colorPickerTarget = null;
 let searchResultMarker = null;
 let areLabelsVisible = true;
-const presetColors = ['#e11d48', '#f97316', '#f59e0b', '#84cc16', '#22c55e', '#10b981', '#06b6d4', '#3b82f6', '#8b5cf6', '#d946ef'];
+const presetColors = [
+    ['#e11d48', 'แดงกุหลาบ'], ['#f97316', 'ส้ม'], ['#f59e0b', 'เหลืองอำพัน'], ['#84cc16', 'เขียวมะนาว'], ['#22c55e', 'เขียว'],
+    ['#10b981', 'เขียวมรกต'], ['#06b6d4', 'ฟ้าอมเขียว'], ['#3b82f6', 'น้ำเงิน'], ['#8b5cf6', 'ม่วง'], ['#d946ef', 'ชมพูอมม่วง']
+];
 // --- Survey point types ---
 // Codes are numbered per prefix; both intersection types share TMC numbering.
 const SURVEY_TYPES = {
@@ -92,10 +95,9 @@ function surveySymbolSvg(type, size = 28) {
 }
 
 function createSurveyIcon(type) {
-    const symbol = type === 'mb' || type === 'tmc_signal';
-    const pin = symbol ? '<i aria-hidden="true" class="ph-fill ph-map-pin"></i>' : '';
-    const car = type === 'mb' ? '<i aria-hidden="true" class="ph-fill ph-car"></i>' : '';
-    return L.divIcon({ html: `<div class="survey-marker-icon">${surveySymbolSvg(type)}${pin}${car}</div>`, className: '', iconSize: [28, 28], iconAnchor: [14, 14], popupAnchor: [0, symbol ? -63 : -22], tooltipAnchor: [13, 0] });
+    const tall = type === 'tmc_signal';
+    const pin = tall ? '<i aria-hidden="true" class="ph-fill ph-map-pin"></i>' : '';
+    return L.divIcon({ html: `<div class="survey-marker-icon">${surveySymbolSvg(type)}${pin}</div>`, className: '', iconSize: [28, 28], iconAnchor: [14, 14], popupAnchor: [0, tall ? -63 : -22], tooltipAnchor: [13, 0] });
 }
 
 function iconForMarkerData(type, color) {
@@ -172,7 +174,8 @@ const hInput = getEl('hsl-h-input'), sInput = getEl('hsl-s-input'), lInput = get
 const saveProjectBtn = getEl('save-btn'), openProjectBtn = getEl('open-btn'), fileInput = getEl('file-input');
 const exportImageBtn = getEl('export-image-btn'), loadingOverlay = getEl('loading-overlay');
 const toggleSearchBtn = getEl('toggle-search-btn'), searchInput = getEl('search-input');
-const performSearchBtn = getEl('perform-search-btn'), searchResults = getEl('search-results');
+const performSearchBtn = getEl('perform-search-btn'), searchStatus = getEl('search-status');
+const searchChoices = getEl('search-choices');
 const drawPolylineBtn = getEl('draw-polyline-btn'), drawPolygonBtn = getEl('draw-polygon-btn'), drawCircleBtn = getEl('draw-circle-btn');
 const drawRectangleBtn = getEl('draw-rectangle-btn'), drawArrowBtn = getEl('draw-arrow-btn'), addTextBtn = getEl('add-text-btn');
 const textModal = getEl('text-modal'), textModalTitle = getEl('text-modal-title'), textLabelInput = getEl('text-label-input');
@@ -247,7 +250,9 @@ function clearPinActions(marker) {
     stationSheet.hidden = true;
     stationSheet.replaceChildren();
 }
+let returnToPinDraft = false;
 function openRadii(marker) {
+    returnToPinDraft = marker === markerToEdit && !pinModal.classList.contains('hidden') && pinFields() !== initialPinFields;
     markerToEdit = marker;
     pinModal.classList.add('hidden');
     resetRadiusForm();
@@ -324,6 +329,36 @@ function formatDistance(latlngs) {
         : `<b>ระยะทาง:</b> ${totalDistance.toFixed(0)} เมตร`;
 }
 
+function confirmAction(title, message, action) {
+    const dialog = getEl('action-confirm');
+    if (dialog.open) return Promise.resolve(false);
+    getEl('action-title').textContent = title;
+    getEl('action-message').textContent = message;
+    dialog.querySelector('[value=accept]').textContent = action;
+    // A native close event is queued and may arrive after the next decision opens.
+    return new Promise(resolve => {
+        dialog.onsubmit = dialog.oncancel = event => {
+            event.preventDefault();
+            dialog.onsubmit = dialog.oncancel = null;
+            dialog.close();
+            resolve(event.submitter?.value === 'accept');
+        };
+        dialog.showModal();
+    });
+}
+
+let initialPinFields;
+function pinFields() {
+    const type = pinTypeSelect.value;
+    return JSON.stringify([type, pinLabelInput.value, type === 'general' ? selectedColor : pinCodeInput.value]);
+}
+
+async function requestPinClose() {
+    if (pinFields() !== initialPinFields &&
+        !await confirmAction('ยังไม่ได้บันทึกหมุด', 'หากทิ้งการแก้ไข ข้อมูลหมุดที่เพิ่งกรอกจะหายไป', 'ทิ้งการแก้ไข')) return;
+    hideAllModals();
+}
+
 window.startEdit = function(markerId) {
     markerToEdit = markers.find(m => L.Util.stamp(m) === markerId);
     if (markerToEdit) {
@@ -335,6 +370,7 @@ window.startEdit = function(markerId) {
         setPinTypeUI(markerToEdit.pointType, markerToEdit.code);
         deletePinBtn.classList.remove('hidden');
         radiusManagementSection.classList.remove('hidden');
+        initialPinFields = pinFields();
         pinModal.classList.remove('hidden');
         pinLabelInput.focus();
     }
@@ -370,8 +406,8 @@ function renderRadiusList() {
                 <span>${radius.distance.toLocaleString()} เมตร</span>
             </div>
             <div class="flex items-center space-x-3">
-                <button class="text-blue-600 hover:text-blue-800 font-semibold" data-action="edit">แก้ไข</button>
-                <button class="text-red-600 hover:text-red-800 font-semibold" data-action="delete">ลบ</button>
+                <button class="text-blue-600 hover:text-blue-800 font-semibold" aria-label="แก้ไขวงรัศมี ${radius.distance.toLocaleString()} เมตร" data-action="edit">แก้ไข</button>
+                <button class="text-red-700 hover:text-red-800 font-semibold" aria-label="ลบวงรัศมี ${radius.distance.toLocaleString()} เมตร" data-action="delete">ลบ</button>
             </div>
         `;
         radiusList.appendChild(item);
@@ -409,7 +445,7 @@ function refreshMarkerLabel(marker) {
     const name = marker.labelText ? escapeHtml(marker.labelText) : '';
     if (!code && !name) return;
     const label = new PinLabel({
-        permanent: true, direction: 'right', className: ['tmc_signal', 'mb'].includes(marker.pointType) ? 'pin-label tall-pin-label' : 'pin-label', interactive: false,
+        permanent: true, direction: 'right', className: marker.pointType === 'tmc_signal' ? 'pin-label tall-pin-label' : 'pin-label', interactive: false,
         offset: labelOffsetFor(marker) || [0, 0]
     });
     marker.bindTooltip(label.setContent(code && name ? `${code} ${name}` : (code || name)));
@@ -474,6 +510,7 @@ function showCreateModal(latlng) {
     markerColorSelector.style.backgroundColor = selectedColor;
     setPinTypeUI(lastPointType ?? 'general', null);
     deletePinBtn.classList.add('hidden');
+    initialPinFields = pinFields();
     pinModal.classList.remove('hidden');
     pinLabelInput.focus();
 }
@@ -504,7 +541,7 @@ toggleSearchBtn.addEventListener('click', () => searchInput.value.trim() ? perfo
 
 addPinBtn.addEventListener('click', () => showCreateModal());
 
-cancelPinBtn.addEventListener('click', hideAllModals);
+cancelPinBtn.addEventListener('click', requestPinClose);
 toggleInfoBtn.addEventListener('click', () => infoModal.classList.remove('hidden'));
 closeInfoBtn.addEventListener('click', () => infoModal.classList.add('hidden'));
 
@@ -543,7 +580,13 @@ savePinBtn.addEventListener('click', function() {
 
 // --- Radius Modal Logic ---
 manageRadiusBtn.addEventListener('click', () => openRadii(markerToEdit));
-closeRadiusModalBtn.addEventListener('click', () => { radiusModal.classList.add('hidden'); markerToEdit = null; });
+closeRadiusModalBtn.addEventListener('click', () => {
+    radiusModal.classList.add('hidden');
+    if (returnToPinDraft) {
+        pinModal.classList.remove('hidden');
+        manageRadiusBtn.focus();
+    } else markerToEdit = null;
+});
 cancelEditRadiusBtn.addEventListener('click', resetRadiusForm);
 
 addRadiusBtn.addEventListener('click', () => {
@@ -811,15 +854,15 @@ function createShapePopupContent(layer) {
         <div class="space-y-2">
             <div>${mainContent}</div>
             <hr class="my-1 border-t border-gray-200">
-            <div class="flex items-center justify-around">
-                <button class="p-2 rounded-full hover:bg-gray-200 text-gray-600" title="${editButtonTitle}" onclick="toggleShapeEditById(${layerId})">
-                    ${editButtonSVG}
+            <div class="shape-actions">
+                <button class="hover:bg-gray-200 text-gray-600" title="${editButtonTitle}" onclick="toggleShapeEditById(${layerId})">
+                    ${editButtonSVG}${isEditing ? 'บันทึก' : 'แก้รูปทรง'}
                 </button>
-                <button class="p-2 rounded-full hover:bg-gray-200 text-blue-600" title="แก้ไขสี" onclick="openShapeColorEditorById(${layerId})">
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path d="M17.414 2.586a2 2 0 00-2.828 0L7 10.172V13h2.828l7.586-7.586a2 2 0 000-2.828z" /><path fill-rule="evenodd" d="M2 6a2 2 0 012-2h4a1 1 0 010 2H4v10h10v-4a1 1 0 112 0v4a2 2 0 01-2 2H4a2 2 0 01-2-2V6z" clip-rule="evenodd" /></svg>
+                <button class="hover:bg-gray-200 text-blue-700" title="แก้ไขสี" onclick="openShapeColorEditorById(${layerId})">
+                    <i aria-hidden="true" class="ph ph-palette"></i>เปลี่ยนสี
                 </button>
-                <button class="p-2 rounded-full hover:bg-gray-200 text-red-600" title="ลบรูปทรง" onclick="confirmDeleteShapeById(${layerId})">
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-4v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
+                <button class="hover:bg-gray-200 text-red-700" title="ลบรูปทรง" onclick="confirmDeleteShapeById(${layerId})">
+                    <i aria-hidden="true" class="ph ph-trash"></i>ลบ
                 </button>
             </div>
         </div>
@@ -980,6 +1023,16 @@ map.on('contextmenu', function(e) {
         });
 });
 
+function editTextLabel(layer) {
+    textMarkerToEdit = layer;
+    textModalTitle.innerText = "แก้ไขข้อความ";
+    textLabelInput.value = layer.labelText;
+    textActionsContainer.classList.remove('hidden');
+    newTextActionsContainer.classList.add('hidden');
+    textModal.classList.remove('hidden');
+    textLabelInput.focus();
+}
+
 function addLayerContextMenu(layer) {
     layer.on('contextmenu', function(e) {
         activePin?.closePopup();
@@ -989,15 +1042,7 @@ function addLayerContextMenu(layer) {
         const layerId = L.Util.stamp(layer);
 
         if (layer.isTextLabel) {
-            menuItems.push({ text: 'แก้ไขข้อความ', callback: () => {
-                textMarkerToEdit = layer;
-                textModalTitle.innerText = "แก้ไขข้อความ";
-                textLabelInput.value = layer.labelText;
-                textActionsContainer.classList.remove('hidden');
-                newTextActionsContainer.classList.add('hidden');
-                textModal.classList.remove('hidden');
-                textLabelInput.focus();
-            }});
+            menuItems.push({ text: 'แก้ไขข้อความ', callback: () => editTextLabel(layer) });
             menuItems.push({ text: 'หมุนข้อความ', callback: () => {
                 textMarkerToEdit = layer;
                 rotationSlider.value = layer.rotation || 0;
@@ -1138,6 +1183,15 @@ function createTextLabel(latlng, text, rotation = 0) {
     textMarker.labelText = text;
     textMarker.rotation = Number(rotation) || 0;
     addLayerContextMenu(textMarker);
+    textMarker.on('dblclick', e => {
+        L.DomEvent.stop(e.originalEvent);
+        editTextLabel(textMarker);
+    });
+    textMarker.on('click', e => {
+        if (e.originalEvent.detail === 0 || matchMedia('(max-width: 700px), (pointer: coarse)').matches) {
+            editTextLabel(textMarker);
+        }
+    });
     return textMarker;
 }
 
@@ -1754,12 +1808,12 @@ getEl('report-logo').addEventListener('change', async event => {
 });
 
 getEl('report-remove').addEventListener('click', () => setReportLogo(''));
-getEl('report-save').addEventListener('click', () => {
+getEl('report-save').addEventListener('click', async () => {
     const name = (reportName.value.trim() || reportProject.value.trim() || 'มาตรฐาน').slice(0, reportName.maxLength);
     const entry = { name, frame: reportFrame.checked, logo: reportPreview.getAttribute('src') };
     for (const key of reportFields) entry[key] = getEl('report-' + key).value.trim();
     const rows = templates.slice(), index = rows.findIndex(row => row.name === name);
-    if (index >= 0 && name !== reportSelect.value && !confirm('บันทึกทับแม่แบบ “' + name + '” หรือไม่')) return;
+    if (index >= 0 && name !== reportSelect.value && !await confirmAction('บันทึกทับแม่แบบ', 'แทนที่แม่แบบ “' + name + '” ที่บันทึกไว้หรือไม่', 'บันทึกทับ')) return;
     rows[index < 0 ? rows.length : index] = entry;
     if (storeTemplates(rows, name)) {
         reportTemplate.open = false;
@@ -1770,9 +1824,9 @@ getEl('report-clear').onclick = () => {
     loadTemplate('');
     if (storeTemplates(templates, '')) reportMessage.textContent = 'ล้างช่องกรอกแล้ว แม่แบบที่บันทึกยังอยู่';
 };
-getEl('report-delete').onclick = () => {
+getEl('report-delete').onclick = async () => {
     const name = reportSelect.value;
-    if (name && confirm('ลบแม่แบบ “' + name + '” จากเบราว์เซอร์นี้หรือไม่') &&
+    if (name && await confirmAction('ลบแม่แบบ', 'ลบแม่แบบ “' + name + '” จากเบราว์เซอร์นี้หรือไม่', 'ลบแม่แบบ') &&
         storeTemplates(templates.filter(row => row.name !== name), '')) reportMessage.textContent = 'ลบแม่แบบแล้ว';
 };
 new ResizeObserver(() => {
@@ -1965,7 +2019,7 @@ function renderPin(marker) {
             <svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="${left} ${top} ${w} ${h}">${pinLink(x, y)}</svg></div>`);
     }
     const popup = marker.getPopup();
-    if (popup) popup.options.offset = [x, y + 7 + (offset && ['mb', 'tmc_signal'].includes(marker.pointType) ? 41 : 0)];
+    if (popup) popup.options.offset = [x, y + 7 + (offset && marker.pointType === 'tmc_signal' ? 41 : 0)];
 }
 function positionPin(marker, offset) {
     if (exportLayout) exportLayout.pins.set(marker, offset);
@@ -2074,7 +2128,8 @@ getEl('apply-layout').onclick = () => {
     showToast('ใช้การจัดวางและพื้นหลังกับแผนที่หลักแล้ว');
 };
 
-function openExportPanel() {
+function openExportPanel({ restore = false } = {}) {
+    if (!restore) compactExport(matchMedia('(max-width: 700px), (max-height: 520px)').matches);
     activePin?.closePopup();
     closeFloatingPanels();
     stopAllDrawing();
@@ -2119,7 +2174,7 @@ function closeExportPanel() {
     }
 }
 
-exportImageBtn.addEventListener('click', openExportPanel);
+exportImageBtn.addEventListener('click', () => openExportPanel());
 getEl('export-cancel-btn').addEventListener('click', closeExportPanel);
 exportScreen.addEventListener('click', () => {
     exportPaper.value = exportPaper.value === 'screen' ? lastFrame : 'screen';
@@ -3033,7 +3088,30 @@ let pendingSearch;
 function clearSearchResults() {
     pendingSearch?.abort();
     pendingSearch = null;
-    searchResults.textContent = '';
+    searchStatus.textContent = '';
+    searchChoices.replaceChildren();
+}
+
+function choosePlace(result, query) {
+    clearSearchResults();
+    const latlng = L.latLng(result.lat, result.lon);
+    // Only replace an untouched search result once the user has chosen a location.
+    const previous = searchResultMarker;
+    if (previous && canReplaceSearchPin(previous)) {
+        const index = markers.indexOf(previous);
+        if (index > -1) markers.splice(index, 1);
+        previous.circleLayerGroup.remove();
+        previous.remove();
+    }
+    map.flyTo(latlng, 16);
+    searchResultMarker = createMarkerFromData({
+        labelText: String(result.display_name || query),
+        markerColor: '#475569',
+        latlng, radii: []
+    });
+    updateLegend();
+    recordHistory();
+    searchResultMarker.openPopup();
 }
 
 function performSearch() {
@@ -3049,7 +3127,7 @@ function performSearch() {
         return;
     }
 
-    searchResults.textContent = 'กำลังค้นหา...';
+    searchStatus.textContent = 'กำลังค้นหา...';
     pendingSearch = new AbortController();
     const { signal } = pendingSearch;
     fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&accept-language=th`, { signal })
@@ -3059,45 +3137,45 @@ function performSearch() {
     })
     .then(data => {
         if (signal.aborted) return;
-        if (data && data.length > 0) {
-            const result = data[0];
-            const latlng = L.latLng(result.lat, result.lon);
-            // Only replace an untouched search result. Saving, dragging or annotating it keeps the pin.
-            const previous = searchResultMarker;
-            if (previous && canReplaceSearchPin(previous)) {
-                const index = markers.indexOf(previous);
-                if (index > -1) markers.splice(index, 1);
-                previous.circleLayerGroup.remove();
-                previous.remove();
-            }
-            map.flyTo(latlng, 16);
-            
-            searchResultMarker = createMarkerFromData({
-                labelText: String(result.display_name || query),
-                markerColor: '#475569', // Slate color
-                latlng: latlng,
-                radii: []
-            });
-            updateLegend();
-            recordHistory();
-            searchResultMarker.openPopup();
-            searchResults.textContent = '';
-        } else {
-            searchResults.textContent = 'ไม่พบผลลัพธ์';
+        const places = data.filter(place => String(place?.lat ?? '').trim() && String(place?.lon ?? '').trim() &&
+            Math.abs(place.lat) <= 90 && Math.abs(place.lon) <= 180);
+        if (places.length === 1) return choosePlace(places[0], query);
+        searchStatus.textContent = places.length ? 'เลือกสถานที่จาก ' + places.length + ' ผลลัพธ์' : 'ไม่พบผลลัพธ์';
+        for (const place of places) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = place.display_name || query;
+            button.onclick = () => choosePlace(place, query);
+            searchChoices.appendChild(button);
         }
     })
     .catch(err => {
         if (signal.aborted) return;
         console.error("Search error:", err);
-        searchResults.innerHTML = 'เกิดข้อผิดพลาดในการค้นหา';
+        searchStatus.textContent = 'เกิดข้อผิดพลาดในการค้นหา';
     });
 }
 
 performSearchBtn.addEventListener('click', performSearch);
-searchInput.addEventListener('keyup', (e) => {
-    if (e.key === 'Enter') {
-        performSearch();
+// Wait for keyup so Enter cannot also submit a newly focused coordinate editor.
+searchInput.addEventListener('keyup', e => {
+    if (e.key === 'Enter' && !e.isComposing) performSearch();
+});
+getEl('search-panel').addEventListener('keydown', e => {
+    if (e.isComposing) return;
+    if (e.key === 'Escape' && searchStatus.textContent) {
+        e.preventDefault();
+        e.stopPropagation();
+        clearSearchResults();
+        searchInput.focus();
+        return;
     }
+    if (!searchChoices.childElementCount || !['ArrowDown', 'ArrowUp'].includes(e.key)) return;
+    e.preventDefault();
+    const current = searchChoices.contains(e.target) ? e.target : null;
+    const next = e.key === 'ArrowDown' ? current?.nextElementSibling || searchChoices.firstElementChild
+        : current?.previousElementSibling || searchChoices.lastElementChild;
+    next.focus();
 });
 
 // --- Drawing Logic ---
@@ -3571,7 +3649,17 @@ markCurrentBaseMap();
 // --- Initialize Color Picker ---
 colorPickerInstance = new iro.ColorPicker('#color-picker-widget', { width: 190, color: "#fff", borderWidth: 2, borderColor: "#ddd" });
 
+function setHexError(invalid) {
+    const message = invalid ? 'กรอกรหัส HEX 3 หรือ 6 หลัก เช่น #abc หรือ #12ab34' : '';
+    hexInput.setCustomValidity(message);
+    hexInput.setAttribute('aria-invalid', String(invalid));
+    const error = getEl('hex-error');
+    if (error.textContent !== message) error.textContent = message;
+    confirmColorBtn.disabled = invalid;
+}
+
 const updateInputs = (color) => {
+    setHexError(false);
     const { hexString, rgb, hsl } = color;
     hexInput.value = hexString;
     rInput.value = rgb.r; gInput.value = rgb.g; bInput.value = rgb.b;
@@ -3579,9 +3667,14 @@ const updateInputs = (color) => {
 };
 colorPickerInstance.on('color:change', updateInputs);
 
+const validHex = () => /^#?(?:[\da-f]{3}|[\da-f]{6})$/i.test(hexInput.value.trim());
+hexInput.addEventListener('input', () => {
+    // Allow a partial value while typing. Flag bad characters and excess digits immediately.
+    if (confirmColorBtn.disabled || !/^#?[\da-f]{0,6}$/i.test(hexInput.value.trim())) setHexError(!validHex());
+});
 hexInput.addEventListener('change', () => {
-    const hex = hexInput.value.trim();
-    if (/^#?(?:[\da-f]{3}|[\da-f]{6})$/i.test(hex)) colorPickerInstance.color.set(hex);
+    if (!validHex()) return setHexError(true);
+    colorPickerInstance.color.set(hexInput.value.trim());
     updateInputs(colorPickerInstance.color);
 });
 for (const [space, inputs] of [['rgb', [rInput, gInput, bInput]], ['hsl', [hInput, sInput, lInput]]]) {
@@ -3595,8 +3688,10 @@ for (const [space, inputs] of [['rgb', [rInput, gInput, bInput]], ['hsl', [hInpu
 }
 
 // --- Initialize Preset Palette ---
-presetColors.forEach(color => {
-    const swatch = document.createElement('div');
+presetColors.forEach(([color, name]) => {
+    const swatch = document.createElement('button');
+    swatch.type = 'button';
+    swatch.setAttribute('aria-label', 'เลือกสี' + name + ' ' + color);
     swatch.className = 'preset-swatch';
     swatch.style.backgroundColor = color;
     swatch.dataset.color = color;
@@ -3605,6 +3700,7 @@ presetColors.forEach(color => {
 presetPalette.addEventListener('click', (e) => {
     if (e.target.classList.contains('preset-swatch')) {
         colorPickerInstance.color.set(e.target.dataset.color);
+        updateInputs(colorPickerInstance.color);
     }
 });
 
@@ -4604,6 +4700,11 @@ document.addEventListener('keydown', (e) => {
     if (!colorPickerModal.classList.contains('hidden')) return cancelColorBtn.click();
     if (!deleteConfirmModal.classList.contains('hidden')) return cancelDeleteBtn.click();
     if (!rotateModal.classList.contains('hidden')) return closeRotateModalBtn.click();
+    if (!radiusModal.classList.contains('hidden') && !visibleDialogs().length) return closeRadiusModalBtn.click();
+    if (!pinModal.classList.contains('hidden') && !visibleDialogs().length) {
+        e.preventDefault();
+        return requestPinClose();
+    }
     // Escape closes one layer at a time. Keep an unfinished export frame
     // when its diagram alignment or sizing panel handles the key.
     if (!getEl('align-panel').hidden || !getEl('tmc-sizer').hidden) return;
@@ -4671,7 +4772,13 @@ function syncPinLayer(marker) {
     if (visible) {
         marker.addTo(map);
         if (pinsLocked || exportLayout) marker.dragging.disable();
-        else marker.dragging.enable();
+        else {
+            marker.dragging.enable();
+            // Leaflet 1.9 recreates its draggable when an icon or layer changes.
+            // Keep the higher movement threshold local to pins, including after edits.
+            const drag = marker.dragging._draggable;
+            if (drag) drag.options.clickTolerance = 10;
+        }
     } else marker.remove();
     if (visible && !hiddenLayers.has('rings')) marker.circleLayerGroup.addTo(map);
     else marker.circleLayerGroup.remove();
@@ -4850,7 +4957,8 @@ fileMenu.addEventListener('click', event => {
 });
 map.on('click contextmenu', closeFloatingPanels);
 searchInput.addEventListener('input', clearSearchResults);
-searchInput.addEventListener('focus', () => {
+searchInput.addEventListener('focus', e => {
+    if (getEl('search-panel').contains(e.relatedTarget)) return;
     activePin?.closePopup();
     closeFloatingPanels();
     setPointPanel(false);
@@ -8028,8 +8136,8 @@ const tmc = (() => {
         showToast('ลากวงเพื่อย้าย · ลากปุ่มมุมขวาล่างเพื่อย่อขยาย');
     };
     getEl('tmc-cancel').onclick = getEl('tmc-close').onclick = requestClose;
-    getEl('tmc-delete').onclick = () => {
-        if (!confirm('ลบแผนภาพ ' + title(draft) + ' และปริมาณทุกช่วงเวลาของแยกนี้?')) return;
+    getEl('tmc-delete').onclick = async () => {
+        if (!await confirmAction('ลบแผนภาพ TMC', 'ลบแผนภาพ ' + title(draft) + ' และปริมาณทุกช่วงเวลาของแยกนี้หรือไม่', 'ลบแผนภาพ')) return;
         editor.close();
         saveChange(null, draft.id);
     };
@@ -8242,7 +8350,7 @@ const planOverlay = (() => {
             const img = new Image();
             img.src = src;
             await img.decode();
-            if (data && !confirm('ใช้ผังใหม่แทน ' + data.name + '?')) return;
+            if (data && !await confirmAction('เปลี่ยนผังซ้อน', 'ใช้ผังใหม่แทน ' + data.name + ' หรือไม่', 'แทนที่ผัง')) return;
             const centre = map.getSize().divideBy(2);
             const size = L.point(img.naturalWidth, img.naturalHeight);
             const delta = size.multiplyBy(.62 * Math.min(centre.x / size.x, centre.y / size.y));
@@ -8306,8 +8414,8 @@ const planOverlay = (() => {
             maxZoom: 18, animate: false });
         updateLegend();
     };
-    getEl('plan-remove').onclick = () => {
-        if (!confirm('ลบผัง ' + data.name + '?')) return;
+    getEl('plan-remove').onclick = async () => {
+        if (!await confirmAction('ลบผังซ้อน', 'ลบผัง ' + data.name + ' หรือไม่', 'ลบผัง')) return;
         restore(null);
         updateLegend();
         recordHistory();
@@ -8440,8 +8548,8 @@ const study = (() => {
             }
         };
     }
-    getEl('case-delete').onclick = () => {
-        if (scenarios.size < 2 || !confirm('ลบสถานการณ์ “' + active + '” และข้อมูลจราจรในชุดนี้?')) return;
+    getEl('case-delete').onclick = async () => {
+        if (scenarios.size < 2 || !await confirmAction('ลบสถานการณ์', 'ลบสถานการณ์ “' + active + '” และข้อมูลจราจรในชุดนี้หรือไม่', 'ลบสถานการณ์')) return;
         scenarios.delete(active);
         activate(scenarios.keys().next().value, true);
     };
@@ -8469,11 +8577,11 @@ const study = (() => {
                     ...(labelLockedFor(m) && { labelLocked: true }) };
             }) };
     }
-    function saveView(framed) {
+    async function saveView(framed) {
         const name = nameOf(prompt('ชื่อมุมมอง', 'มุมมอง ' + (views.length + 1)));
         if (!name) return;
         const i = views.findIndex(v => v.name === name);
-        if (i >= 0 && !confirm('บันทึกทับมุมมอง “' + name + '”?')) return;
+        if (i >= 0 && !await confirmAction('บันทึกทับมุมมอง', 'แทนที่มุมมอง “' + name + '” ที่บันทึกไว้หรือไม่', 'บันทึกทับ')) return;
         views[i < 0 ? views.length : i] = capture(name, framed);
         changed();
         showToast('บันทึกมุมมอง ' + name + ' แล้ว');
@@ -8547,7 +8655,7 @@ const study = (() => {
         map.setView(view.center, view.zoom, { reset: true, animate: false });
         cancelAnimationFrame(zoomLayoutFrame);
         if (framed) {
-            openExportPanel();
+            openExportPanel({ restore: true });
             if (view.paper !== 'screen') {
                 const frame = exportFrame.getBoundingClientRect();
                 const delta = map.getSize().divideBy(2).subtract(frameCentre(frame)).round();
@@ -8581,8 +8689,8 @@ const study = (() => {
             };
             const remove = L.DomUtil.create('button', 'danger', row);
             remove.textContent = 'ลบ';
-            remove.onclick = () => {
-                if (!confirm('ลบมุมมอง “' + view.name + '”?')) return;
+            remove.onclick = async () => {
+                if (!await confirmAction('ลบมุมมอง', 'ลบมุมมอง “' + view.name + '” หรือไม่', 'ลบมุมมอง')) return;
                 views.splice(i, 1);
                 changed();
             };
