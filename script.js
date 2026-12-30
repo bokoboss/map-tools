@@ -553,6 +553,7 @@ addRadiusBtn.addEventListener('click', () => {
         return;
     }
 
+    if (markerToEdit === searchResultMarker) searchResultMarker = null;
     if (radiusToEdit) {
         radiusToEdit.distance = distance;
         radiusToEdit.color = newRadiusColor;
@@ -609,6 +610,7 @@ confirmDeleteBtn.addEventListener('click', () => {
 
     if (itemToDelete.type === 'marker') {
         const marker = itemToDelete.marker;
+        if (marker === searchResultMarker) searchResultMarker = null;
         map.removeLayer(marker.circleLayerGroup);
         map.removeLayer(marker);
         const index = markers.findIndex(m => L.Util.stamp(m) === L.Util.stamp(marker));
@@ -1065,6 +1067,7 @@ function createMarkerFromData(data) {
     
     newMarker.on('dragstart', () => {
         if (historyTimer !== null) recordHistory();
+        if (newMarker === searchResultMarker) searchResultMarker = null;
         newMarker.closePopup();
         tmc.followPin(newMarker);
     });
@@ -1192,6 +1195,7 @@ function serializeProject() {
         view: { center: latLngPlain(map.getCenter()), zoom: map.getZoom() },
         markers: markers.map(marker => ({
             labelText: marker.labelText,
+            ...(marker === searchResultMarker && canReplaceSearchPin(marker) && { searchResult: true }),
             markerColor: marker.markerColor,
             pointType: marker.pointType || 'general',
             ...(marker.pinId && { pinId: marker.pinId }),
@@ -1281,12 +1285,14 @@ function loadProject(data, { fitView = false } = {}) {
     restoreSurveyState(data.survey);
     if (Array.isArray(data.markers)) {
         const pinIds = new Set(), duplicates = new Set();
-        for (const { pinId } of data.markers) {
+        let resultCount = 0;
+        for (const { pinId, searchResult } of data.markers) {
+            if (searchResult === true) resultCount++;
             if (pinIds.has(pinId)) duplicates.add(pinId);
             if (validPinId(pinId)) pinIds.add(pinId);
         }
         data.markers.forEach(markerData => {
-            createMarkerFromData({
+            const marker = createMarkerFromData({
                 pinId: pinIds.has(markerData.pinId) && !duplicates.has(markerData.pinId) ? markerData.pinId : undefined,
                 labelText: String(markerData.labelText ?? ''),
                 markerColor: safeColor(markerData.markerColor, '#2563eb'),
@@ -1300,6 +1306,10 @@ function loadProject(data, { fitView = false } = {}) {
                     ? markerData.radii.filter(r => Number(r.distance) > 0).map(r => ({ id: r.id, distance: Number(r.distance), color: safeColor(r.color) }))
                     : []
             });
+            // Never guess which pin to replace in legacy or ambiguous files.
+            if (resultCount === 1 && markerData.searchResult === true && canReplaceSearchPin(marker)) {
+                searchResultMarker = marker;
+            }
         });
     }
     if (Array.isArray(data.shapes)) {
@@ -3014,6 +3024,11 @@ function parseLatLng(text) {
     return L.latLng(lat, lng);
 }
 
+function canReplaceSearchPin(marker) {
+    return marker.pointType === 'general' && !marker.pinId && !marker.radii.length &&
+        !marker.labelOffset && !marker.pinOffset;
+}
+
 let pendingSearch;
 function clearSearchResults() {
     pendingSearch?.abort();
@@ -3049,7 +3064,7 @@ function performSearch() {
             const latlng = L.latLng(result.lat, result.lon);
             // Only replace an untouched search result. Saving, dragging or annotating it keeps the pin.
             const previous = searchResultMarker;
-            if (previous && !previous.radii.length && !previous.labelOffset && !previous.pinOffset) {
+            if (previous && canReplaceSearchPin(previous)) {
                 const index = markers.indexOf(previous);
                 if (index > -1) markers.splice(index, 1);
                 previous.circleLayerGroup.remove();
@@ -3062,9 +3077,6 @@ function performSearch() {
                 markerColor: '#475569', // Slate color
                 latlng: latlng,
                 radii: []
-            });
-            searchResultMarker.once('dragend', e => {
-                if (e.target === searchResultMarker) searchResultMarker = null;
             });
             updateLegend();
             recordHistory();
@@ -3430,16 +3442,38 @@ function attachVectorStyle(layer) {
     apply();
 }
 
-let currentBaseMapName = 'แผนที่ปกติ';
-async function switchBaseMap(name) {
+// The user's background choice belongs to this browser, even on an empty
+// map. Saved report views and batch exports have their own backgrounds.
+const basemapKey = 'map-tools-classic:basemap';
+const availableBase = key => typeof key === 'string' && (Object.hasOwn(baseMaps, key) || Object.hasOwn(VECTOR_STYLES, key));
+let currentBaseMapName = 'แผนที่ปกติ', basemapRequest = 0;
+function rememberBasemap(name) {
+    try { localStorage.setItem(basemapKey, name); }
+    catch { /* Changing the map still works without persistent storage. */ }
+}
+function restoreBasemap() {
+    let name;
+    try { name = localStorage.getItem(basemapKey); }
+    catch { return; }
+    if (availableBase(name)) switchBaseMap(name, { remember: false });
+}
+
+async function switchBaseMap(name, { remember = true } = {}) {
+    if (!availableBase(name)) return;
+    const request = ++basemapRequest;
     layerPanel.classList.add('hidden');
-    if (name === currentBaseMapName) return;
-    if (!baseMaps[name] && VECTOR_STYLES[name]) {
+    if (name === currentBaseMapName) {
+        if (remember) rememberBasemap(name);
+        return;
+    }
+    if (!Object.hasOwn(baseMaps, name)) {
         showToast('กำลังโหลดแผนที่ vector…');
         try {
             await ensureMapLibre();
+            if (request !== basemapRequest) return;
             baseMaps[name] = createVectorLayer(VECTOR_STYLES[name]);
         } catch (err) {
+            if (request !== basemapRequest) return;
             console.error(err);
             showToast('โหลดแผนที่ vector ไม่สำเร็จ ใช้แผนที่เดิมต่อ');
             return;
@@ -3448,12 +3482,28 @@ async function switchBaseMap(name) {
     // The GL adapter's resize handler reads its Leaflet map on the next frame.
     // Let it finish after a paper export before the batch removes this layer.
     if (currentLayer.isVectorBasemap) await new Promise(requestAnimationFrame);
+    if (request !== basemapRequest) return;
+    const next = baseMaps[name];
+    try {
+        map.addLayer(next);
+    } catch (err) {
+        console.error(err);
+        showToast('เปิดแผนที่ไม่ได้ ใช้แผนที่เดิมต่อ');
+        // Leaflet registers the layer before onAdd. If WebGL initialisation
+        // failed, adapter 0.1.4 would call remove() on a missing GL map.
+        if (next.isVectorBasemap && !next.getMaplibreMap()) {
+            next.onRemove = () => next.getContainer()?.remove();
+            delete baseMaps[name];
+        }
+        if (map.hasLayer(next)) map.removeLayer(next);
+        return;
+    }
     map.removeLayer(currentLayer);
-    currentLayer = baseMaps[name];
+    currentLayer = next;
     currentBaseMapName = name;
     dismissedMapWarning = false;
     vectorLoadFailed = false;
-    map.addLayer(currentLayer);
+    if (remember) rememberBasemap(name);
     refreshBasemapWarning();
     if (currentLayer.isVectorBasemap) attachVectorStyle(currentLayer);
     syncVectorStyle();
@@ -8307,7 +8357,6 @@ const study = (() => {
     const current = () => ({ tmc: tmc.serialize(), links: tmc.links, flows, period: flowPeriod.value,
         mode: flowMode.value, roads: [...flowRoads] });
     const nameOf = text => typeof text === 'string' ? text.trim().slice(0, 60) : '';
-    const availableBase = key => typeof key === 'string' && (Object.hasOwn(baseMaps, key) || Object.hasOwn(VECTOR_STYLES, key));
     const viewFormat = v => v.paper === 'screen' || Object.hasOwn(PAPER_MM, v.paper) ||
         Object.hasOwn(IMAGE_PX, v.paper) || (v.paper === 'custom' && validPixels(v.width, v.height));
     const viewDimensions = () => ({ width: exportWidth.valueAsNumber, height: exportHeight.valueAsNumber });
@@ -8479,7 +8528,7 @@ const study = (() => {
         updateLegend();
     }
     async function applyView(view, time) {
-        await switchBaseMap(view.base);
+        await switchBaseMap(view.base, { remember: false });
         if (currentBaseMapName !== view.base) throw Error('เปิดพื้นหลังของมุมมองนี้ไม่ได้');
         const framed = view.paper !== 'screen' || view.framed === true || busy;
         if (framed) beginExportLayout();
@@ -8653,7 +8702,7 @@ const study = (() => {
                 applyControls(controls);
                 lastFrame = savedFrame;
                 [exportWidth.value, exportHeight.value] = [controls.width, controls.height];
-                await switchBaseMap(screen.base);
+                await switchBaseMap(screen.base, { remember: false });
                 showTraffic(original);
                 flowSource.value = savedSource;
                 showLayers(screen);
@@ -9203,6 +9252,7 @@ async function startProject() {
     study.restore({});
     claimAutosave();
     await restoreAutosave();
+    restoreBasemap();
     if (autosavePaused) pauseAutosave();
     applyLabelVisibility();
     updateEmptyState();

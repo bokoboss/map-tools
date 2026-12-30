@@ -150,8 +150,9 @@ try {
     assert.deepEqual(await state(), before);
     await page.reload();
     assert.deepEqual((await state()).survey, before.survey);
-    assert.ok(!await page.evaluate(() => !!window.maplibregl));
-    console.log('PASS actual A4 PNG pixels preserve the pin and customised map, saved frame and lazy reload');
+    await checkMap(true);
+    assert.equal(await page.evaluate(() => currentBaseMapName), before.survey.views[0].base);
+    console.log('PASS actual A4 PNG pixels preserve the pin and customised map, reload restores Liberty and its style');
 
     await menu();
     await choose('Vector · Gray (');
@@ -191,6 +192,10 @@ try {
     await ready();
     assert.deepEqual(await originals(), original);
     assert.deepEqual(await state(), normal);
+    await page.reload();
+    assert.equal(await page.evaluate(() => currentBaseMapName), 'แผนที่ปกติ');
+    assert.ok(!await page.evaluate(() => !!window.maplibregl));
+    console.log('PASS a saved vector frame and batch export leave the raster preference and lazy loading intact');
     await page.evaluate(() => loadProject({ survey: { layout: { vectorStyle: {
         hidePoi: 'true', water: 'url(bad)', road: '#z12345', land: ['#123456'], custom: true
     } } } }));

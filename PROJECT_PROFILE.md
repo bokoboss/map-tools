@@ -38,7 +38,7 @@ npm install
 npx playwright install chromium
 npm test
 ```
-`npm test` serves the repository root on 127.0.0.1:8765 and runs suites `01`–`45` in order. Each run creates its own `tests/e2e/.output/run-*` directory. Keep screenshots, demonstration files and review exports under `output/` out of commits.
+`npm test` serves the repository root on 127.0.0.1:8765 and runs suites `01`–`47` in order. Each run creates its own `tests/e2e/.output/run-*` directory. Keep screenshots, demonstration files and review exports under `output/` out of commits.
 
 ## Architecture / invariants
 - One page, one script. Leaflet layers (`markers`, `drawnItems`) and survey state use `serializeProject()` / `loadProject()` for files, autosave and undo/redo. File and autosave reads go through `openSavedProject()` to guard against unrelated JSON and roll back incomplete loads.
@@ -51,6 +51,8 @@ npm test
 - TMC `excluded` holds numeric movement slots. Excluded movements retain raw counts but do not draw arrows, contribute to flow totals or count as missing. Flag positive counts on these movements. Audit only explicit directed balance links. Scenario comparisons require matching geometry, coordinates, directions and ID. Compare only complete base counts for the requested period. A zero baseline has no percentage change.
 - A per-diagram `layoutLocked` flag protects size and pixel offsets independently of the automatic layout preference. The map and saved views retain optional `layout.vectorStyle` overrides. Restore original provider layers and credits when resetting or switching maps.
 - All user, file, geocoder and CSV text is escaped before it reaches HTML.
+- Only one untouched general pin can carry `searchResult: true` across autosave, JSON or undo. Never infer that status from legacy text or colours. Preserve saved, dragged, linked and annotated pins on later searches.
+- The browser preference `map-tools-classic:basemap` stores the last explicit selection separately from project data. Validate it before restoring. Saved views and temporary export layers must leave this preference intact.
 - Autosave key `map-tools-classic:autosave` in localStorage. Retry failed writes and preserve unreadable backups on startup. The latest unreadable original is copied to `map-tools-classic:autosave:recovery` before replacing it with a new project. The report template uses a separate key, `map-tools-classic:report-template`.
 - Large autosaved plan images use the `plans` object store in the IndexedDB database named after the autosave key. Publish `survey.plan.imageKey` only after the transaction commits. Resolve it only during browser recovery. Downloaded JSON always embeds the complete `src`.
 - Use Web Locks where available to keep one autosave writer per origin. Compare the stored value with the last read or successful write before replacing or clearing it. On conflict, pause automatic writes until reload and allow a JSON download of the current tab.
@@ -73,6 +75,7 @@ npm test
 - Browser tests: `tests/e2e/` (`run.mjs`, `toolbar.mjs`, `fixtures/`). Suites 01–08 cover core mapping and basemaps, 09–15 cover survey data, GIS, reporting and routing, 16–24 cover TMC, scenarios, mobile controls and export layouts, 25–28 cover TMC entry and totals, legend placement, basemap fading and pre-export review, 29–31 cover legend content, TMC import review and PDF reports, and 32–36 cover scenario comparison, movement audits, vector styling, searchable sheets and aligned diagrams. Suites 37–40 exercise the main tools, site plans, survey panels, export cancellation, scenarios and project recovery through the UI.
 - Suite 41 covers delimited traffic counts, untrusted radius IDs and cross-tab autosave conflicts.
 - Suites 42–45 cover TMC pin movement, Thai tables, large plan recovery and the browser layout count for 400 labels.
+- Suites 46–47 check basemap recovery, storage and WebGL failures, stale layer requests and the lifecycle of temporary search pins. Suite 34 also checks restored vector styling and lazy loading after the user switches back to raster.
 - Engineering workflow docs: `docs/development/`
 - v2 source and docs: branch `archive/v2-vite`
 
