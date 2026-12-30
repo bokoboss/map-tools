@@ -981,9 +981,13 @@ function showContextMenu(point, menuItems) {
         }
     });
 
+    contextMenu.classList.remove('hidden');
+    positionContextMenu(point);
+}
+
+function positionContextMenu(point) {
     contextMenu.style.left = `${point.x}px`;
     contextMenu.style.top = `${point.y}px`;
-    contextMenu.classList.remove('hidden');
     // Keep the menu inside the viewport near screen edges.
     const rect = contextMenu.getBoundingClientRect();
     if (rect.right > window.innerWidth - 8) contextMenu.style.left = `${Math.max(8, point.x - rect.width)}px`;
@@ -1006,21 +1010,32 @@ map.on('contextmenu', function(e) {
         { text: 'เพิ่มหมุดที่นี่', callback: () => showCreateModal(e.latlng) },
         { isSeparator: true },
         { text: `พิกัด: ${lat}, ${lon} <span class="copy-hint">(คลิกเพื่อคัดลอก)</span>`, isInfo: true, copyText: `${lat}, ${lon}` },
-        { text: '<i>กำลังค้นหาที่อยู่...</i>', isInfo: true }
+        { isInfo: true, text: '<button type="button" class="lookup-address">ค้นหาที่อยู่' +
+            '<span>ส่งพิกัดนี้ไปยัง Nominatim</span></button><div role="status"></div>' }
     ];
-    
+
     showContextMenu(e.containerPoint, menuItems);
 
-    // Each lookup must update only the menu entry created for its coordinates.
-    const addressItem = contextMenu.lastElementChild;
-    fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${e.latlng.lat}&lon=${e.latlng.lng}&accept-language=th`)
-        .then(response => response.ok ? response.json() : Promise.reject('Network response was not ok'))
-        .then(data => {
-            addressItem.textContent = data.display_name || 'ไม่พบข้อมูลที่อยู่';
-        })
-        .catch(() => {
-            addressItem.textContent = 'เกิดข้อผิดพลาดในการค้นหา';
-        });
+    // Keep coordinates local until the user requests this particular address.
+    const lookup = contextMenu.querySelector('.lookup-address');
+    const status = contextMenu.querySelector('[role=status]');
+    lookup.onclick = async () => {
+        lookup.disabled = true;
+        status.textContent = 'กำลังค้นหาที่อยู่…';
+        positionContextMenu(e.containerPoint);
+        try {
+            const response = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&accept-language=th`);
+            if (!response.ok) throw Error('Address lookup failed');
+            const data = await response.json();
+            status.textContent = data.display_name || 'ไม่พบข้อมูลที่อยู่';
+            lookup.remove();
+        } catch {
+            status.textContent = 'ค้นหาที่อยู่ไม่สำเร็จ ลองอีกครั้งได้';
+            lookup.disabled = false;
+        }
+        // A later right click replaces both elements. Never move the new menu.
+        if (status.isConnected && !contextMenu.classList.contains('hidden')) positionContextMenu(e.containerPoint);
+    };
 });
 
 function editTextLabel(layer) {
@@ -4138,7 +4153,15 @@ pointFilter.addEventListener('change', renderPoints);
 // --- CSV export of points (UTF-8 with BOM so Excel shows Thai correctly) ---
 function csvCell(value) {
     const text = String(value ?? '');
-    return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+    return /[",;\t\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function pointCsvText(value) {
+    const text = String(value ?? '');
+    // Excel reads a leading tab inside a quoted field as text. The point
+    // importer trims that guard, so repeated exports don't change the value.
+    const guard = /^[\s\p{Cf}\p{Cc}]*[=+\-@＝＋－＠]/u.test(text);
+    return guard ? '\t' + text : text;
 }
 
 function exportPointsCsv(points = markers) {
@@ -4150,7 +4173,7 @@ function exportPointsCsv(points = markers) {
         return String(a.code || a.labelText).localeCompare(String(b.code || b.labelText), 'th', { numeric: true });
     }).map(m => {
         const ll = m.getLatLng();
-        return [m.code || '', SURVEY_TYPES[normalizeType(m.pointType)].label, m.labelText || '',
+        return [pointCsvText(m.code), SURVEY_TYPES[normalizeType(m.pointType)].label, pointCsvText(m.labelText),
             ll.lat.toFixed(6), ll.lng.toFixed(6), m.radii.map(r => r.distance).join('; ')];
     });
     const header = ['รหัส', 'ประเภท', 'ชื่อ/รายละเอียด', 'ละติจูด', 'ลองจิจูด', 'รัศมี (ม.)'];

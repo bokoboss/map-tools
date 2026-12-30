@@ -135,6 +135,27 @@ body {
 }
 
 /* Context Menu Styles */
+#context-menu {
+    max-width: min(320px, calc(100vw - 16px));
+    max-height: calc(100dvh - 16px);
+    overflow: auto;
+    overflow-wrap: anywhere;
+}
+#context-menu .lookup-address {
+    width: 100%;
+    min-height: 44px;
+    padding: 6px 10px;
+    background: #edf3ff;
+    color: #164da2;
+    font-size: 14px;
+    font-weight: 600;
+    border-radius: 8px;
+    text-align: left;
+}
+#context-menu .lookup-address span { display: block; font-size: 13px; color: #374151; font-weight: 400; }
+#context-menu .lookup-address:hover:enabled { background: #dbeafe; }
+#context-menu [role=status]:not(:empty) { color: #374151; font-size: 14px; }
+#context-menu .lookup-address + [role=status]:not(:empty) { margin-top: 6px; }
 #context-menu a {
     display: block;
     padding: 8px 16px;

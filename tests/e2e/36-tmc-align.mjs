@@ -92,6 +92,8 @@ try {
     await page.locator('.tmc-locked').click();
     assert.ok(await page.isDisabled('#tmc-size'));
     await click('tmc-close');
+    // Closing the editor navigates back one entry. Let that finish before reloading.
+    await page.waitForFunction(() => !getEl('tmc-editor').open && !history.state?.tmcEditor);
     await page.evaluate(() => {
         mapLayout.lockManual = false;
         arrangeSurvey(false, true);
