@@ -39,10 +39,16 @@ try {
         await page.fill('#tmc-source', rows.join('\n').replaceAll(',', '\t'));
         await click('tmc-import');
     };
+    const applyImport = async () => {
+        await click('tmc-import-apply');
+        await page.waitForFunction(() => getEl('tmc-feedback').textContent.startsWith('นำเข้าแล้ว'));
+    };
     await paste([...table, table[1]]);
     assert.match(await page.innerText('#tmc-feedback'), /แถว 10/);
     assert.equal((await state()).tmc.length, 0);
     await paste(table);
+    assert.equal((await state()).tmc.length, 0);
+    await applyImport();
     const initial = await state();
     assert.equal(initial.tmc.length, 2);
     assert.deepEqual(initial.tmc[0].counts[4], { am: 0 });
@@ -75,8 +81,10 @@ try {
     assert.match(csv.toString(), /ต้นทาง/);
     await page.setInputFiles('#tmc-file', out + '/traffic.csv');
     await page.waitForFunction(() => document.getElementById('tmc-source').value.includes('ต้นทาง'));
-    page.once('dialog', d => d.accept());
     await click('tmc-import');
+    assert.match(await page.innerText('#tmc-import-summary'), /ตรงกันทุกช่อง/);
+    assert.ok(await page.isDisabled('#tmc-import-apply'));
+    await click('tmc-import-cancel');
     assert.deepEqual((await state()).tmc, initial.tmc);
     await page.evaluate(() => setTraffic([{ from: 'A', to: 'B', period: 'AM', volume: 254 }], 'AM', 'lines'));
     await click('survey-more');
@@ -85,8 +93,8 @@ try {
     await click('case-copy');
     await page.evaluate(() => setTraffic([{ from: 'A', to: 'B', period: 'AM', volume: 512 }], 'AM', 'lines'));
     await click('tab-tmc');
-    page.once('dialog', d => d.accept());
     await paste(['id,from,to,am', '1,N,S,444']);
+    await applyImport();
     assert.equal((await state()).tmc[0].counts[1].am, 444);
     await click('survey-more');
     await click('tab-cases');
@@ -100,6 +108,7 @@ try {
     await page.setInputFiles('#tmc-file', out + '/traffic.xlsx');
     await page.waitForFunction(() => document.getElementById('tmc-source').value.includes('ต้นทาง'));
     await click('tmc-import');
+    await applyImport();
     assert.deepEqual((await state()).tmc, initial.tmc);
     await page.evaluate(() => autosaveNow());
     await page.reload();

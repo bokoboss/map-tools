@@ -35,6 +35,9 @@ async function drag(surface, dx, dy, touch = false) {
     if (touch) {
         const session = await page.context().newCDPSession(page);
         for (const [type, f] of [['touchStart', 0], ['touchMove', .5], ['touchMove', 1], ['touchEnd', 0]]) {
+            // Release a stationary drag. Chromium treats a fast flick as a
+            // fling and can suppress the next tap on the settings button.
+            if (type === 'touchEnd') await page.waitForTimeout(125);
             await session.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: x + dx * f, y: y + dy * f }] });
         }
         await session.detach();
@@ -160,6 +163,8 @@ try {
     console.log('PASS ZIP and full-screen PNG match the preview and preserve the main map');
 
     await page.setViewportSize({ width: 375, height: 812 });
+    // Chromium reports the new viewport before dispatching the resize event.
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
     await box(map);
     await page.tap('#export-image-btn');
     await page.tap('#export-screen');

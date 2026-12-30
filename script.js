@@ -47,7 +47,7 @@ let markerToEdit = null;
 let itemToDelete = null; // Can be { type: 'marker', ... } or { type: 'shape', ... }
 let shapeToEdit = null; 
 let selectedColor = '#2563eb';
-let radiusToEditId = null;
+let radiusToEdit = null;
 let newRadiusColor = '#3388ff';
 let colorPickerInstance = null;
 let colorPickerTarget = null;
@@ -360,17 +360,18 @@ function drawCirclesForMarker(marker) {
 function renderRadiusList() {
     radiusList.innerHTML = '';
     if (!markerToEdit) return;
-    markerToEdit.radii.forEach(radius => {
+    markerToEdit.radii.forEach((radius, index) => {
         const item = document.createElement('div');
+        item.dataset.index = index;
         item.className = 'flex items-center justify-between p-2 bg-gray-100 rounded-lg';
         item.innerHTML = `
             <div class="flex items-center space-x-3">
-                <button class="w-6 h-6 rounded border border-gray-300" style="background-color: ${safeColor(radius.color)};" data-id="${radius.id}" data-action="edit-color"></button>
+                <button class="w-6 h-6 rounded border border-gray-300" style="background-color: ${safeColor(radius.color)};" aria-label="เลือกสีวงรัศมี ${radius.distance.toLocaleString()} เมตร" data-action="edit-color"></button>
                 <span>${radius.distance.toLocaleString()} เมตร</span>
             </div>
             <div class="flex items-center space-x-3">
-                <button class="text-blue-600 hover:text-blue-800 font-semibold" data-id="${radius.id}" data-action="edit">แก้ไข</button>
-                <button class="text-red-600 hover:text-red-800 font-semibold" data-id="${radius.id}" data-action="delete">ลบ</button>
+                <button class="text-blue-600 hover:text-blue-800 font-semibold" data-action="edit">แก้ไข</button>
+                <button class="text-red-600 hover:text-red-800 font-semibold" data-action="delete">ลบ</button>
             </div>
         `;
         radiusList.appendChild(item);
@@ -378,7 +379,7 @@ function renderRadiusList() {
 }
 
 function resetRadiusForm() {
-    radiusToEditId = null;
+    radiusToEdit = null;
     radiusInput.value = '';
     newRadiusColor = '#3388ff';
     radiusColorSelector.style.backgroundColor = newRadiusColor;
@@ -482,6 +483,7 @@ function hideAllModals() {
 // --- Event Listeners ---
 toggleLayersBtn.addEventListener('click', () => {
     layerPanel.classList.toggle('hidden');
+    layerPanel.scrollTop = 0;
     surveyTools.scrollTop = 0;
 });
 toggleToolPanelBtn.addEventListener('click', () => toolPanel.classList.toggle('hidden'));
@@ -501,6 +503,7 @@ savePinBtn.addEventListener('click', function() {
 
     if (markerToEdit) {
         // Editing an existing marker
+        if (markerToEdit === searchResultMarker) searchResultMarker = null;
         markerToEdit.labelText = labelText;
         markerToEdit.markerColor = markerColor;
         markerToEdit.pointType = pointType;
@@ -537,12 +540,9 @@ addRadiusBtn.addEventListener('click', () => {
         return;
     }
 
-    if (radiusToEditId) {
-        const radius = markerToEdit.radii.find(r => r.id === radiusToEditId);
-        if (radius) {
-            radius.distance = distance;
-            radius.color = newRadiusColor;
-        }
+    if (radiusToEdit) {
+        radiusToEdit.distance = distance;
+        radiusToEdit.color = newRadiusColor;
     } else {
         markerToEdit.radii.push({ id: Date.now(), distance: distance, color: newRadiusColor });
     }
@@ -554,26 +554,28 @@ addRadiusBtn.addEventListener('click', () => {
 radiusList.addEventListener('click', (e) => {
     const button = e.target.closest('button');
     if (!button) return;
-    const id = parseInt(button.dataset.id, 10);
     const action = button.dataset.action;
-    const radius = markerToEdit.radii.find(r => r.id === id);
+    // Imported projects can have missing or repeated ring IDs.
+    const index = Number(button.closest('[data-index]').dataset.index);
+    const radius = markerToEdit.radii[index];
+    if (!radius) return;
 
     if (action === 'delete') {
-        markerToEdit.radii = markerToEdit.radii.filter(r => r.id !== id);
+        if (radius === radiusToEdit) resetRadiusForm();
+        markerToEdit.radii.splice(index, 1);
         drawCirclesForMarker(markerToEdit);
         renderRadiusList();
     } else if (action === 'edit') {
-        if (radius) {
-            radiusToEditId = id;
-            radiusInput.value = radius.distance;
-            newRadiusColor = radius.color;
-            radiusColorSelector.style.backgroundColor = newRadiusColor;
-            radiusFormTitle.innerText = 'แก้ไขวงรัศมี';
-            addRadiusBtn.innerText = 'บันทึก';
-            cancelEditRadiusBtn.classList.remove('hidden');
-        }
+        radiusToEdit = radius;
+        radiusInput.value = radius.distance;
+        newRadiusColor = radius.color;
+        radiusColorSelector.style.backgroundColor = newRadiusColor;
+        radiusFormTitle.innerText = 'แก้ไขวงรัศมี';
+        addRadiusBtn.innerText = 'บันทึก';
+        cancelEditRadiusBtn.classList.remove('hidden');
+        radiusInput.focus();
     } else if (action === 'edit-color') {
-        showColorPicker(radius.color, { type: 'edit-radius', id: id });
+        showColorPicker(radius.color, { type: 'edit-radius', radius });
     }
 });
 
@@ -582,15 +584,12 @@ deletePinBtn.addEventListener('click', () => {
     if (markerToEdit) {
         itemToDelete = { type: 'marker', marker: markerToEdit };
         setDeleteConfirm('หมุด', displayName(markerToEdit));
-        pinModal.classList.add('hidden');
         deleteConfirmModal.classList.remove('hidden');
     }
 });
 cancelDeleteBtn.addEventListener('click', () => {
-    if (itemToDelete && itemToDelete.type === 'marker') {
-        pinModal.classList.remove('hidden');
-    }
-    hideAllModals();
+    itemToDelete = null;
+    deleteConfirmModal.classList.add('hidden');
 });
 confirmDeleteBtn.addEventListener('click', () => {
     if (!itemToDelete) return;
@@ -624,6 +623,8 @@ deleteAllBtn.addEventListener('click', () => {
 cancelDeleteAllBtn.addEventListener('click', () => deleteAllConfirmModal.classList.add('hidden'));
 
 function clearMap() {
+    clearSearchResults();
+    searchResultMarker = null;
     resetSurveyState();
      markers.forEach(marker => {
         map.removeLayer(marker.circleLayerGroup);
@@ -651,6 +652,7 @@ toggleLabelsBtn.addEventListener('click', () => {
 function showColorPicker(initialColor, target) {
     colorPickerTarget = target;
     colorPickerInstance.color.set(initialColor);
+    updateInputs(colorPickerInstance.color);
     colorPickerModal.classList.remove('hidden');
 }
 markerColorSelector.addEventListener('click', () => showColorPicker(selectedColor, { type: 'marker' }));
@@ -680,12 +682,14 @@ confirmColorBtn.addEventListener('click', () => {
         newRadiusColor = newColor;
         radiusColorSelector.style.backgroundColor = newColor;
     } else if (colorPickerTarget.type === 'edit-radius') {
-         const radius = markerToEdit.radii.find(r => r.id === colorPickerTarget.id);
-         if (radius) {
-             radius.color = newColor;
-             renderRadiusList();
-             drawCirclesForMarker(markerToEdit);
-         }
+        const { radius } = colorPickerTarget;
+        radius.color = newColor;
+        if (radius === radiusToEdit) {
+            newRadiusColor = newColor;
+            radiusColorSelector.style.backgroundColor = newColor;
+        }
+        renderRadiusList();
+        drawCirclesForMarker(markerToEdit);
     } else if (colorPickerTarget.type === 'shape' && shapeToEdit) {
         if (shapeToEdit.isArrow) {
             const line = shapeToEdit.getLayers().find(l => l instanceof L.Polyline);
@@ -866,13 +870,7 @@ function bindShapePopup(layer) {
                 const p1 = map.latLngToContainerPoint(latlngs[latlngs.length - 2]);
                 const p2 = map.latLngToContainerPoint(latlngs[latlngs.length - 1]);
                 const angle = Math.atan2(p2.y - p1.y, p2.x - p1.x) * 180 / Math.PI;
-                const newIcon = L.divIcon({
-                    className: 'arrow-head',
-                    html: `<div style="transform: rotate(${angle + 90}deg); transform-origin: center center;">${head.getIcon().options.html.match(/<svg.*<\/svg>/)[0]}</div>`,
-                    iconSize: [24, 24],
-                    iconAnchor: [12, 12]
-                });
-                head.setIcon(newIcon);
+                head.setIcon(arrowHeadIcon(line.options.color, angle));
             }
         });
 
@@ -1040,6 +1038,7 @@ function createMarkerFromData(data) {
         renderPin(newMarker);
     });
     newMarker.on('dragend', renderTraffic);
+    newMarker.on('dragend', refreshLegendArea);
     newMarker.circleLayerGroup = L.layerGroup().addTo(map);
     newMarker.bindPopup(createPopupContent(newMarker), {
         className: 'pin-popup', autoClose: true, closeButton: false, closeOnClick: true,
@@ -1138,6 +1137,16 @@ const AUTOSAVE_KEY = 'map-tools-classic:autosave';
 
 function latLngPlain(ll) { return { lat: ll.lat, lng: ll.lng }; }
 
+// Layout flags can be added by dragging, alignment or a loaded view. Keep
+// the same JSON key order after a temporary frame rebuilds the markers.
+function projectDiagram(row) {
+    if (!row.positionLocked && !row.layoutLocked) return row;
+    const { positionLocked, layoutLocked, ...data } = row;
+    if (positionLocked) data.positionLocked = true;
+    if (layoutLocked) data.layoutLocked = true;
+    return data;
+}
+
 function serializeProject() {
     const tmcColors = tmc.colors;
     const shapes = [];
@@ -1160,7 +1169,7 @@ function serializeProject() {
         survey: { hidden: exportLayout?.hidden ?? [...hiddenLayers], locked: pinsLocked, flows, period: flowPeriod.value, mode: flowMode.value,
             layout: { ...mapLayout },
             ...(legendLayout && { legendLayout }),
-            roads: [...flowRoads], tmc: exportLayout?.rows ?? tmc.serialize(), ...(tmcColors && { tmcColors }), ...study.serialize() },
+            roads: [...flowRoads], tmc: (exportLayout?.rows ?? tmc.serialize()).map(projectDiagram), ...(tmcColors && { tmcColors }), ...study.serialize() },
         savedAt: new Date().toISOString(),
         view: { center: latLngPlain(map.getCenter()), zoom: map.getZoom() },
         markers: markers.map(marker => ({
@@ -1314,6 +1323,7 @@ function openSavedProject(data) {
         // existing project or its autosave with a silently truncated version.
         if ((data.shapes && drawnItems.getLayers().length !== data.shapes.length) ||
             (survey?.tmc && tmc.count !== survey.tmc.length) ||
+            (survey?.plan != null && !planOverlay.data) ||
             (survey?.flows && flows.length !== survey.flows.length)) {
             throw new Error('Incomplete map project');
         }
@@ -1354,13 +1364,17 @@ fileInput.addEventListener('change', (event) => {
     reader.onload = (e) => {
         try {
             const data = JSON.parse(e.target.result);
+            recordHistory();
             openSavedProject(data);
+            recordHistory();
+            autosaveNow();
             showToast(`เปิดโปรเจกต์แล้ว: ${file.name}`);
         } catch (error) {
             console.error("Error loading project:", error);
             showToast('เปิดไฟล์นี้ไม่ได้ เพราะไม่ใช่ไฟล์โปรเจกต์ .json ของ Map Tools เลือกไฟล์ที่บันทึกจากปุ่ม "บันทึก" แล้วลองอีกครั้ง');
         }
     };
+    reader.onerror = () => showToast('อ่านไฟล์โปรเจกต์ไม่ได้ ลองเลือกไฟล์อีกครั้ง');
     reader.readAsText(file);
     fileInput.value = '';
 });
@@ -1372,7 +1386,23 @@ let lastAutosave = null;
 let preserveUnreadBackup = false;
 const saveStatus = getEl('save-status');
 const saveWarning = getEl('save-warning');
-getEl('backup-btn').addEventListener('click', () => saveProjectBtn.click());
+const backupButton = getEl('backup-btn'), recoveryButton = getEl('restore-original');
+const recoveryKey = AUTOSAVE_KEY + ':recovery';
+let unreadBackup = null;
+function downloadOriginal(raw) {
+    downloadBlob(new Blob([raw], { type: 'application/json' }), projectFileName().replace('project', 'recovery'));
+}
+backupButton.onclick = () => {
+    if (unreadBackup != null) downloadOriginal(unreadBackup);
+    else saveProjectBtn.click();
+};
+recoveryButton.onclick = () => {
+    try {
+        const raw = unreadBackup ?? localStorage.getItem(recoveryKey);
+        if (raw != null) return downloadOriginal(raw);
+    } catch { /* Storage can become unavailable after startup. */ }
+    showToast('ไม่พบไฟล์เดิมในเบราว์เซอร์นี้');
+};
 
 function reportSaveFailure(message) {
     if (getEl('save-error').textContent !== message) getEl('save-error').textContent = message;
@@ -1390,17 +1420,35 @@ function autosaveNow() {
         const data = serializeProject();
         const emptyMap = data.markers.length === 0 && data.shapes.length === 0 && !flows.length && !tmc.count && !data.survey.tmcColors && !study.hasData();
         if (emptyMap && preserveUnreadBackup) return;
-        const isEmpty = emptyMap && !data.survey.layout.baseFade;
+        const isEmpty = emptyMap && !data.survey.layout.baseFade && !data.survey.layout.vectorStyle && !data.survey.legendLayout;
         const payload = isEmpty ? '' : autosavePayload(data);
         if (payload === lastAutosave && saveWarning.hidden) return;
+        // Preserve the failed restore verbatim before the first new edit can
+        // replace it. Quota errors leave the original autosave untouched.
+        if (preserveUnreadBackup) {
+            const raw = unreadBackup ?? localStorage.getItem(AUTOSAVE_KEY);
+            if (raw != null) {
+                localStorage.setItem(recoveryKey, raw);
+                recoveryButton.hidden = false;
+            }
+        }
         if (isEmpty) localStorage.removeItem(AUTOSAVE_KEY);
         else localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(data));
         lastAutosave = payload;
+        unreadBackup = null;
+        backupButton.textContent = 'ดาวน์โหลดไฟล์สำรอง';
         preserveUnreadBackup = false;
         saveWarning.hidden = true;
         saveStatus.textContent = isEmpty ? '' :
             `บันทึกในเบราว์เซอร์ล่าสุด ${new Date(data.savedAt).toLocaleTimeString('th-TH')}`;
     } catch (err) {
+        // With a new unsaved project, the warning must back up the current
+        // work. The original stays available separately in the file menu.
+        if (unreadBackup != null) {
+            recoveryButton.hidden = false;
+            backupButton.textContent = 'ดาวน์โหลดงานปัจจุบัน';
+            backupButton.onclick = () => saveProjectBtn.click();
+        }
         reportSaveFailure('บันทึกอัตโนมัติไม่สำเร็จ กำลังลองอีกครั้ง');
     }
 }
@@ -1409,7 +1457,10 @@ function restoreAutosave() {
     let raw = null;
     // Do not erase an unreadable backup just because the initial map is empty.
     preserveUnreadBackup = true;
-    try { raw = localStorage.getItem(AUTOSAVE_KEY); } catch (err) {
+    try {
+        raw = localStorage.getItem(AUTOSAVE_KEY);
+        recoveryButton.hidden = localStorage.getItem(recoveryKey) == null;
+    } catch (err) {
         reportSaveFailure('อ่านงานที่บันทึกในเบราว์เซอร์ไม่ได้');
         return;
     }
@@ -1427,6 +1478,8 @@ function restoreAutosave() {
         saveStatus.textContent = when ? `บันทึกในเบราว์เซอร์ล่าสุด ${when}` : '';
         showToast(`กู้คืนงานล่าสุดในเบราว์เซอร์แล้ว${when ? ' (' + when + ')' : ''}`);
     } catch (err) {
+        unreadBackup = raw;
+        backupButton.textContent = 'ดาวน์โหลดต้นฉบับ';
         reportSaveFailure('กู้คืนไฟล์ที่บันทึกไว้ไม่ได้');
         console.warn('Autosave could not be restored', err);
     }
@@ -1460,16 +1513,50 @@ function setReportLogo(data) {
     previewExport();
 }
 
+const reportSelect = getEl('report-templates');
+const reportName = getEl('report-name');
+const reportFrame = getEl('report-frame');
+const reportFields = ['project', 'figure', 'company', 'author', 'reviewer', 'drawing'];
+let templates = [];
+
+function loadTemplate(name) {
+    const item = templates.find(row => row.name === name) || {};
+    reportSelect.replaceChildren(new Option('แม่แบบใหม่', ''), ...templates.map(row => new Option(row.name, row.name)));
+    reportSelect.value = reportName.value = item.name || '';
+    getEl('report-delete').disabled = !item.name;
+    for (const key of reportFields) {
+        const input = getEl('report-' + key);
+        input.value = String(item[key] || '').slice(0, input.maxLength);
+    }
+    reportFrame.checked = item.frame !== false;
+    reportMessage.textContent = '';
+    setReportLogo(/^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(item.logo) ? item.logo : '');
+}
+
+function storeTemplates(rows, active) {
+    try {
+        localStorage.setItem(reportKey, JSON.stringify({ active, templates: rows }));
+        templates = rows;
+        loadTemplate(active);
+        return true;
+    } catch {
+        reportMessage.textContent = 'บันทึกแม่แบบไม่ได้ ยังใช้ส่งออกครั้งนี้ได้';
+        return false;
+    }
+}
+
 try {
-    const template = JSON.parse(localStorage.getItem(reportKey));
-    if (template) {
-        reportProject.value = String(template.project || '').slice(0, 140);
-        reportFigure.value = String(template.figure || '').slice(0, 28);
-        if (/^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(template.logo)) setReportLogo(template.logo);
+    const saved = JSON.parse(localStorage.getItem(reportKey));
+    if (saved) {
+        // Migrate the single template kept by older versions on the next save.
+        templates = Array.isArray(saved.templates) ? saved.templates.filter(row => typeof row?.name === 'string' && row.name)
+            : [{ ...saved, name: 'แม่แบบเดิม' }];
+        loadTemplate(saved.active ?? templates[0]?.name);
     }
 } catch {
     reportMessage.textContent = 'อ่านแม่แบบในเครื่องไม่ได้';
 }
+reportSelect.onchange = () => loadTemplate(reportSelect.value);
 
 getEl('report-logo').addEventListener('change', async event => {
     const file = event.target.files[0];
@@ -1479,9 +1566,9 @@ getEl('report-logo').addEventListener('change', async event => {
         reportMessage.textContent = 'ใช้ภาพ PNG, JPG หรือ WebP ขนาดไม่เกิน 5 MB';
         return;
     }
-    const controls = reportTemplate.querySelectorAll('button, input[type=file]');
+    const controls = reportTemplate.querySelectorAll('button:not(:disabled), input[type=file], select');
     controls.forEach(el => { el.disabled = true; });
-    getEl('export-run-btn').disabled = true;
+    getEl('export-pdf').disabled = getEl('export-run-btn').disabled = true;
     try {
         const image = await createImageBitmap(file);
         const scale = Math.min(1, 512 / image.width, 256 / image.height);
@@ -1502,26 +1589,26 @@ getEl('report-logo').addEventListener('change', async event => {
 
 getEl('report-remove').addEventListener('click', () => setReportLogo(''));
 getEl('report-save').addEventListener('click', () => {
-    try {
-        localStorage.setItem(reportKey, JSON.stringify({
-            project: reportProject.value.trim(), figure: reportFigure.value.trim(), logo: reportPreview.getAttribute('src')
-        }));
+    const name = (reportName.value.trim() || reportProject.value.trim() || 'มาตรฐาน').slice(0, reportName.maxLength);
+    const entry = { name, frame: reportFrame.checked, logo: reportPreview.getAttribute('src') };
+    for (const key of reportFields) entry[key] = getEl('report-' + key).value.trim();
+    const rows = templates.slice(), index = rows.findIndex(row => row.name === name);
+    if (index >= 0 && name !== reportSelect.value && !confirm('บันทึกทับแม่แบบ “' + name + '” หรือไม่')) return;
+    rows[index < 0 ? rows.length : index] = entry;
+    if (storeTemplates(rows, name)) {
         reportTemplate.open = false;
         showToast('บันทึกแม่แบบในเบราว์เซอร์แล้ว');
-    } catch {
-        reportMessage.textContent = 'บันทึกแม่แบบไม่ได้ ยังใช้ส่งออกครั้งนี้ได้';
     }
 });
-getEl('report-clear').addEventListener('click', () => {
-    reportProject.value = reportFigure.value = '';
-    setReportLogo('');
-    try {
-        localStorage.removeItem(reportKey);
-        reportMessage.textContent = 'ล้างแม่แบบแล้ว';
-    } catch {
-        reportMessage.textContent = 'ล้างได้เฉพาะครั้งนี้';
-    }
-});
+getEl('report-clear').onclick = () => {
+    loadTemplate('');
+    if (storeTemplates(templates, '')) reportMessage.textContent = 'ล้างช่องกรอกแล้ว แม่แบบที่บันทึกยังอยู่';
+};
+getEl('report-delete').onclick = () => {
+    const name = reportSelect.value;
+    if (name && confirm('ลบแม่แบบ “' + name + '” จากเบราว์เซอร์นี้หรือไม่') &&
+        storeTemplates(templates.filter(row => row.name !== name), '')) reportMessage.textContent = 'ลบแม่แบบแล้ว';
+};
 new ResizeObserver(() => {
     if (!exportPanel.classList.contains('hidden') && !document.body.classList.contains('exporting')) layoutExportFrame();
 }).observe(exportPanel);
@@ -1561,7 +1648,7 @@ function layoutExportFrame() {
     exportScreen.setAttribute('aria-pressed', String(screen));
     getEl('export-screen-hint').hidden = !screen;
     exportError.textContent = invalid ? 'กรอกกว้างและสูงเป็นจำนวนเต็ม 1–8,192 px ภาพรวมไม่เกิน 20 ล้านพิกเซล' : '';
-    getEl('export-run-btn').disabled = !!invalid || getEl('report-logo').disabled;
+    getEl('export-pdf').disabled = getEl('export-run-btn').disabled = !!invalid || getEl('report-logo').disabled;
     getEl('save-frame').disabled = getEl('arrange-frame').disabled = exportCollapse.disabled = !!invalid;
     if (invalid || screen) {
         document.body.classList.remove('export-small');
@@ -1569,7 +1656,7 @@ function layoutExportFrame() {
         exportFrame.replaceChildren();
         const r = map.getContainer().getBoundingClientRect();
         exportSizeInfo.textContent = invalid ? 'ตรวจขนาดภาพ' : `${Math.round(r.width)} × ${Math.round(r.height)} px`;
-        positionLegend(legendControl.getContainer());
+        refreshLegendArea();
         return;
     }
     lastFrame = key;
@@ -1599,18 +1686,30 @@ function layoutExportFrame() {
     exportFrame.style.top = `${Math.round(panelBottom + margin + (availH - h) / 2)}px`;
     exportFrame.classList.remove('hidden');
     exportSizeInfo.textContent = `${t.w} × ${t.h} px`;
-    previewExport();
+    refreshLegendArea();
 }
 
 // The renderer edits a private set of bubble, symbol and tooltip offsets.
 // History, project files and autosave continue to read the main layout.
 let exportLayout = null;
+const vectorFlags = { hidePoi: 'vector-hide-poi', hideBuildings: 'vector-hide-buildings', mainRoads: 'vector-main-roads' };
+const vectorColors = ['road', 'land', 'water'];
+function readVectorStyle(value) {
+    if (!value || typeof value !== 'object') return;
+    const style = {};
+    for (const key of Object.keys(vectorFlags)) if (value[key] === true) style[key] = true;
+    for (const key of vectorColors) {
+        if (typeof value[key] === 'string' && /^#[0-9a-f]{6}$/i.test(value[key])) style[key] = value[key];
+    }
+    if (Object.keys(style).length) return style;
+}
 // An untouched map keeps its layout until the first full arrangement.
 // Explicitly switching zoom layout off overrides that initial opt-in.
 function layoutOptions(value) {
     const baseFade = Number.isFinite(value?.baseFade) ? Math.min(90, Math.round(value.baseFade)) : 0;
+    const vectorStyle = readVectorStyle(value?.vectorStyle);
     return { autoZoom: typeof value?.autoZoom === 'boolean' ? value.autoZoom : null, lockManual: value?.lockManual !== false,
-        ...(baseFade > 0 && { baseFade }) };
+        ...(baseFade > 0 && { baseFade }), ...(vectorStyle && { vectorStyle }) };
 }
 let mapLayout = layoutOptions();
 const activeLayout = () => exportLayout?.options ?? mapLayout;
@@ -1644,6 +1743,7 @@ function setBaseFade(level) {
 }
 function syncLayoutOptions() {
     syncBaseFade();
+    syncVectorStyle();
     for (const scope of ['map', 'frame']) {
         const options = scope === 'map' ? mapLayout : activeLayout();
         getEl(scope + '-auto-zoom').checked = !!options.autoZoom;
@@ -1821,11 +1921,11 @@ function openExportPanel() {
     exportLegend.checked = legendVisible;
     exportLabels.checked = areLabelsVisible;
     beginExportLayout();
-    getEl('export-layout').hidden = !tmc.count && !markers.length && !legendControl.getContainer().querySelector('.survey-legend-row');
+    getEl('frame-align').hidden = !tmc.count || hiddenLayers.has('tmc');
+    getEl('export-layout').hidden = !tmc.count && !markers.length && !drawnItems.getLayers().some(routingCaption);
     exportPanel.classList.remove('hidden');
     document.body.classList.add('export-framing');
     scheduleLabelLinks();
-    observeExportLegend.observe(legendControl.getContainer(), { childList: true });
     layoutExportFrame();
 }
 
@@ -1833,7 +1933,6 @@ function closeExportPanel() {
     clearReportFocus();
     legendSizer.hidePopover?.();
     tmc.endSizing();
-    observeExportLegend.disconnect();
     exportFrame.replaceChildren();
     exportPanel.classList.add('hidden');
     exportFrame.classList.add('hidden');
@@ -1932,10 +2031,10 @@ function confirmPartialExport(title = 'แผนที่พื้นหลั�
     const warning = getEl('export-warning');
     getEl('export-warning-title').textContent = title;
     getEl('export-warning-message').textContent = message;
-    warning.returnValue = 'cancel';
+    warning.returnValue = '';
     warning.showModal();
     return new Promise(resolve => {
-        warning.addEventListener('close', () => resolve(warning.returnValue === 'continue'), { once: true });
+        warning.addEventListener('close', () => resolve(warning.returnValue), { once: true });
     });
 }
 
@@ -1962,7 +2061,7 @@ function makeExportControls(opts) {
     const project = reportProject.value.trim();
     const figure = reportFigure.value.trim();
     const title = [figure && `รูปที่ ${figure}`, opts.title].filter(Boolean).join('  ');
-    if (title || project || !reportPreview.hidden) {
+    if (!opts.mapOnly && (title || project || !reportPreview.hidden)) {
         const c = L.control({ position: 'topleft' });
         c.onAdd = () => {
             const d = L.DomUtil.create('div', 'export-title-block');
@@ -2020,8 +2119,13 @@ function previewExport() {
     }
     positionLegend(exportFrame.querySelector('.survey-legend'));
 }
-const observeExportLegend = new MutationObserver(previewExport);
-map.on('moveend', previewExport);
+// Recount after pans and frame changes without resyncing all survey layers.
+function refreshLegendArea() {
+    if (document.body.classList.contains('exporting')) return;
+    if (activeLegendLayout()?.scope === 'frame') renderLegend();
+    else previewExport();
+}
+map.on('moveend', refreshLegendArea);
 exportPanel.addEventListener('input', previewExport);
 
 function exportArea() {
@@ -2131,6 +2235,13 @@ function checkLabelSize(review, name, cssPx, focus) {
 }
 
 function checkDiagram(review, data, name, element) {
+    const conflicts = tmc.restrictedVolumes(data, true);
+    if (conflicts.length) {
+        const first = conflicts[0];
+        review.push({ text: name + ' · มีปริมาณในทิศห้าม ' + conflicts.length + ' ช่อง',
+            detail: first.detail + ' · ไม่นำมารวมยอด', restricted: true,
+            movement: { id: data.id, from: first.from, to: first.to, time: first.key } });
+    }
     const missing = tmc.missingBase(data);
     if (missing.length) {
         const first = missing[0];
@@ -2224,7 +2335,7 @@ function showReportReview(reports, openJob) {
             const label = L.DomUtil.create('div', '', button);
             label.textContent = issue.text;
             if (issue.detail) L.DomUtil.create('small', '', label).textContent = issue.detail;
-            L.DomUtil.create('span', '', button).textContent = issue.movement ? 'ไปกรอก' :
+            L.DomUtil.create('span', '', button).textContent = issue.restricted ? 'ตรวจทิศ' : issue.movement ? 'ไปกรอก' :
                 issue.resize ? 'ปรับขนาด' : issue.flow ? 'ดูตาราง' : issue.arrange ? 'จัดใหม่' : 'ดูจุด';
             button.onclick = async () => {
                 reviewDialog.close();
@@ -2270,6 +2381,7 @@ async function checkExportFrame(batch) {
         getEl('crop-context').textContent = (batch ? getEl('batch-status').textContent + ' · ' : '') +
             (fitted ? 'จัดแล้วแต่พื้นที่ยังไม่พอ ลองซูมเข้าหรือขยับป้ายและวง' : 'เมื่อจัดอัตโนมัติ ระบบจะตรวจซ้ำก่อนส่งออก') +
             (locked ? ' · ล็อกตำแหน่งที่ลากเองอยู่' : '') +
+            (tmc.serialize().some(d => d.layoutLocked) ? ' · ปลดล็อกวงได้ในเมนูจัดแนววง' : '') +
             (batch ? ' · กลับไปแก้จะหยุดทั้งชุด' : '');
         getEl('crop-items').replaceChildren(...[...clipped, ...pairs].map(text => {
             const li = document.createElement('li');
@@ -2318,13 +2430,13 @@ async function paperPng(blob, dpi) {
     throw Error('อ่านข้อมูลภาพ PNG ไม่ได้');
 }
 
-async function runExport(batch = false) {
+async function runExport(batch = false, pdf = null) {
     if (flowJob) {
         showToast('กำลังคำนวณปริมาณรถตามถนน รอให้เสร็จหรือหยุดในแท็บปริมาณรถก่อนส่งออก');
         return;
     }
-    if (missingRoads.size && !(await confirmPartialExport('ลูกศรตามถนนยังไม่ครบ',
-        'ขาดเส้นทาง ' + missingRoads.size + ' คู่พิกัด ภาพจะมีเฉพาะลูกศรที่คำนวณสำเร็จ'))) return;
+    if (missingRoads.size && await confirmPartialExport('ลูกศรตามถนนยังไม่ครบ',
+        'ขาดเส้นทาง ' + missingRoads.size + ' คู่พิกัด ภาพจะมีเฉพาะลูกศรที่คำนวณสำเร็จ') !== 'continue') return;
     if (!await checkExportFrame(batch)) return;
     const mapEl = map.getContainer();
     const paperKey = exportPaper.value;
@@ -2338,15 +2450,17 @@ async function runExport(batch = false) {
     let extra = [];
     let fileName = 'map-capture.png';
     let savedPixelRatio = null;
+    let returnToMap = false;
     try {
         loadingOverlay.classList.remove('hidden');
         controlsContainer.classList.add('hidden');
         document.body.classList.add('exporting');
         exportFrame.replaceChildren();
-        legendVisible = exportLegend.checked; updateLegend();
+        // Count the original frame once, before the map shrinks and pans for capture.
+        legendVisible = exportLegend.checked; updateLegend(frameRect);
         areLabelsVisible = exportLabels.checked; applyLabelVisibility();
         mapEl.classList.toggle('export-no-scale', !exportScale.checked);
-        if (target) extra = makeExportControls({ title: exportTitle.value.trim(), north: exportNorth.checked, width: frameRect.width });
+        if (target) extra = makeExportControls({ title: exportTitle.value.trim(), north: exportNorth.checked, width: frameRect.width, mapOnly: !!pdf });
         await planOverlay.ready();
         let scale = 1;
         if (target) {
@@ -2376,10 +2490,15 @@ async function runExport(batch = false) {
             });
         }
         const finished = await waitForTiles();
-        if ((!finished || failedBasemap()) && !(await confirmPartialExport())) {
-            dismissedMapWarning = false;
-            refreshBasemapWarning();
-            return;
+        if (!finished || failedBasemap()) {
+            const action = await confirmPartialExport();
+            if (action !== 'continue') {
+                // The explicit back button exposes the basemap switcher. Escape keeps a PDF draft.
+                returnToMap = action === 'cancel';
+                dismissedMapWarning = false;
+                refreshBasemapWarning();
+                return;
+            }
         }
         refreshLabelLinks();
         positionLegend(legendControl.getContainer());
@@ -2401,6 +2520,7 @@ async function runExport(batch = false) {
             blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
         }
         if (!blob) throw new Error('สร้างภาพไม่ได้');
+        if (pdf) return await makePdfSheet(blob, pdf);
         if (target?.dpi) blob = await paperPng(blob, target.dpi);
         if (batch) return blob;
         downloadBlob(blob, fileName);
@@ -2418,15 +2538,278 @@ async function runExport(batch = false) {
             map.setView(savedView.center, savedView.zoom, { reset: true });
         }
         mapEl.classList.remove('export-no-scale');
-        legendVisible = prev.legend; updateLegend();
+        legendVisible = prev.legend;
         areLabelsVisible = prev.labels; applyLabelVisibility();
         loadingOverlay.classList.add('hidden');
         controlsContainer.classList.remove('hidden');
         document.body.classList.remove('exporting');
-        closeExportPanel();
+        // Rebuild the interactive legend after leaving capture mode. Closing
+        // a single PDF preview should return to the same editable frame.
+        updateLegend();
+        if (pdf && !batch && !returnToMap) layoutExportFrame();
+        else closeExportPanel();
     }
 }
 getEl('export-run-btn').addEventListener('click', () => runExport());
+
+// Use the SVG baseline so selection follows each rotated volume on the arrows.
+function svgSearchRow(node, bounds, scale = 1, left = 0, top = 0) {
+    const length = node.getNumberOfChars(), screen = node.getScreenCTM();
+    if (!length || !screen) return;
+    const a = node.getStartPositionOfChar(0).matrixTransform(screen);
+    const b = node.getEndPositionOfChar(length - 1).matrixTransform(screen);
+    const dx = b.x - a.x, dy = b.y - a.y;
+    return { text: node.textContent.trim(), x: left + (a.x - bounds.left) * scale,
+        y: top + (a.y - bounds.top) * scale, angle: Math.atan2(dy, dx),
+        size: parseFloat(getComputedStyle(node).fontSize) * Math.hypot(screen.c, screen.d) * scale,
+        width: Math.hypot(dx, dy) * scale };
+}
+
+function mapSearchRows() {
+    const root = map.getContainer(), bounds = root.getBoundingClientRect();
+    const items = [];
+    // Keep the text with its own captured page, even when a batch later changes the live map.
+    const selectors = ['.pin-label', '.tmc-art svg text', '.survey-legend-title', '.survey-legend-row > span',
+        '.tmc-legend > b', '.tmc-legend > div', '.leaflet-control-scale-line', '.leaflet-control-attribution'];
+    for (const node of root.querySelectorAll(selectors.join(','))) {
+        const text = node.textContent.trim(), r = node.getBoundingClientRect();
+        if (!text || !r.width || !r.height || node.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) === false) continue;
+        if (r.left < bounds.left || r.right > bounds.right || r.top < bounds.top || r.bottom > bounds.bottom) continue;
+        if (node instanceof SVGTextElement) {
+            const row = svgSearchRow(node, bounds);
+            if (row) items.push(row);
+            continue;
+        }
+        const x = r.left - bounds.left;
+        const size = Math.min(r.height * .76, r.width * 1.9);
+        items.push({ text, x, y: r.top - bounds.top + (r.height + size * .68) / 2, size, width: r.width });
+    }
+    return { items, width: bounds.width };
+}
+
+// Preview and PDF share the same print image. Keep selectable text separately.
+async function makePdfSheet(blob, { page, total, label, view, comparison }) {
+    const mapImage = await createImageBitmap(blob);
+    const framed = exportPaper.value !== 'screen';
+    const paper = comparison ? comparison.paper :
+        Object.hasOwn(PAPER_MM, exportPaper.value) ? exportPaper.value :
+        (mapImage.width >= mapImage.height ? 'a4l' : 'a4p');
+    const [mmW, mmH] = PAPER_MM[paper];
+    const dpi = exportTargetPx()?.dpi || 200;
+    const canvas = document.createElement('canvas');
+    const figure = reportFigure.value.trim() || '1';
+    const title = comparison?.title || (framed && exportTitle.value.trim()) || view || 'แผนที่จุดสำรวจ';
+    const search = [], block = reportFrame.checked;
+    const project = reportProject.value.trim();
+    try {
+        canvas.width = Math.round(mmW / 25.4 * dpi);
+        canvas.height = Math.round(mmH / 25.4 * dpi);
+        const ctx = canvas.getContext('2d', { alpha: false });
+        // Use A4 points for layout and scale both the map and its margins on A3.
+        const scale = Math.min(canvas.width, canvas.height) / 595;
+        const w = canvas.width / scale, h = canvas.height / scale;
+        const top = (project || !reportPreview.hidden ? 53 : 42) + (block ? 5 : 0);
+        const bottom = block ? 70 : 32;
+        const ratio = Math.min((w - 40) / mapImage.width, (h - top - bottom) / mapImage.height);
+        const width = mapImage.width * ratio, height = mapImage.height * ratio;
+        const x = (w - width) / 2, y = top + (h - top - bottom - height) / 2;
+        const left = block ? 21 : Math.min(x, 62), right = w - left;
+        const source = comparison ? { items: comparison.rows, width: mapImage.width } : mapSearchRows();
+        const k = width / source.width;
+        for (const row of source.items) search.push({ text: row.text, x: x + row.x * k, y: y + row.y * k,
+            width: row.width * k, size: row.size * k, angle: row.angle });
+        const navy = '#122e48', teal = '#08756e', slate = '#456075';
+        const draw = (text, x, y, size, color, maxWidth, align = 'left', weight = 600) => {
+            ctx.font = weight + ' ' + size + 'px Sarabun, sans-serif';
+            ctx.fillStyle = color;
+            ctx.textAlign = align;
+            ctx.fillText(text, x, y, maxWidth);
+            const width = Math.min(maxWidth, ctx.measureText(text).width);
+            if (width > 0) search.push({ text, x: align === 'right' ? x - width : x, y, size, width });
+        };
+        ctx.scale(scale, scale);
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(mapImage, x, y, width, height);
+        ctx.strokeStyle = '#cbdae4';
+        ctx.lineWidth = .6;
+        ctx.strokeRect(x, y, width, height);
+        let start = left;
+        if (!reportPreview.hidden) {
+            await reportPreview.decode();
+            const k = Math.min(64 / reportPreview.naturalWidth, 28 / reportPreview.naturalHeight);
+            const logoWidth = reportPreview.naturalWidth * k, logoHeight = reportPreview.naturalHeight * k;
+            ctx.drawImage(reportPreview, left, top / 2 - logoHeight / 2, logoWidth, logoHeight);
+            start += logoWidth + 10;
+        } else {
+            ctx.fillStyle = teal;
+            ctx.fillRect(left, block ? 19 : 14, 3, top - (block ? 30 : 25));
+            start += 10;
+        }
+        const figureWidth = Math.min(132, Math.max(75, (figure.length + 6) * 6));
+        const titleWidth = right - start - figureWidth - 8;
+        if (project) draw(project, start, top - 32, 9.5, teal, titleWidth);
+        draw(title, start, project ? top - 12 : top / 2 + 8, 16, navy, titleWidth, 'left', 700);
+        draw('รูปที่ ' + figure, right, top / 2 + 5, 12, navy, figureWidth, 'right');
+        const date = new Date().toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric' });
+        const caption = [label, date].filter(Boolean).join('  ·  ');
+        const footer = block ? h - 19 : h - 14;
+        draw(caption, left, footer, 9.5, slate, right - left - 86, 'left', 500);
+        draw('หน้า ' + page + ' / ' + total, right, footer, 10, teal, 80, 'right');
+        if (block) {
+            ctx.strokeStyle = navy;
+            ctx.lineWidth = .8;
+            ctx.strokeRect(11, 11, w - 22, h - 22);
+            const columns = [
+                ['company', 'บริษัท / หน่วยงาน', .36], ['author', 'ผู้จัดทำ', .23],
+                ['reviewer', 'ผู้ตรวจสอบ', .23], ['drawing', 'เลขที่แบบ', .18]
+            ];
+            let col = 11;
+            for (const [key, label, fraction] of columns) {
+                const span = (w - 22) * fraction;
+                ctx.fillStyle = '#f2f7fa';
+                ctx.fillRect(col, h - 62, span, 32);
+                ctx.strokeStyle = '#7993a7';
+                ctx.lineWidth = .45;
+                ctx.strokeRect(col, h - 62, span, 32);
+                draw(label, col + 10, h - 51, 8, teal, span - 18);
+                draw(getEl('report-' + key).value.trim() || '—', col + 10, h - 37, 10.5, navy, span - 18);
+                col += span;
+            }
+        }
+        const image = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .98));
+        if (!image) throw Error('สร้างหน้ารายงานไม่ได้ ลองลดความละเอียด');
+        return { image, paper, dpi, title, figure, label, search };
+    } finally {
+        mapImage.close();
+        canvas.width = canvas.height = 0;
+    }
+}
+
+// The browser shapes the visible Thai text. Use the original Unicode order
+// for selection and search, avoiding glyph substitutions such as sara am.
+async function embedSearchFont(doc) {
+    if (!window.fontkit) await loadScript('https://cdn.jsdelivr.net/npm/@pdf-lib/fontkit@1.1.1/dist/fontkit.umd.min.js');
+    const res = await fetch('assets/fonts/Sarabun-Regular.ttf');
+    if (!res.ok) throw Error('Sarabun');
+    const bytes = await res.arrayBuffer();
+    doc.registerFontkit(window.fontkit);
+    const font = await doc.embedFont(bytes);
+    const face = window.fontkit.create(new Uint8Array(bytes));
+    return { font, face };
+}
+
+function addSearchText(page, rows, { font, face }) {
+    const { beginText, endText, setFontAndSize, setTextMatrix, setTextRenderingMode,
+        TextRenderingMode, showText, PDFHexString, pushGraphicsState, popGraphicsState } = PDFLib;
+    const key = page.node.newFontDictionary(font.name, font.ref);
+    const scale = Math.min(page.getWidth(), page.getHeight()) / 595;
+    page.pushOperators(pushGraphicsState(), beginText(), setTextRenderingMode(TextRenderingMode.Invisible));
+    for (const { text, x, y, size, width, angle = 0 } of rows) {
+        const glyphs = [...text].map(c => face.glyphForCodePoint(c.codePointAt(0)));
+        const natural = glyphs.reduce((sum, glyph) => sum + glyph.advanceWidth, 0) * size / face.unitsPerEm;
+        if (!natural || !(width > 0)) continue;
+        const codes = glyphs.map(glyph => glyph.id.toString(16).padStart(4, '0')).join('');
+        const c = Math.cos(angle), s = Math.sin(angle);
+        page.pushOperators(setFontAndSize(key, size * scale),
+            setTextMatrix(c * width / natural, -s * width / natural, s, c, x * scale, page.getHeight() - y * scale),
+            showText(PDFHexString.of(codes)));
+    }
+    page.pushOperators(endText(), popGraphicsState());
+}
+
+const pdfPreview = (() => {
+    const dialog = getEl('pdf-preview'), image = getEl('pdf-image'), sheet = getEl('pdf-sheet');
+    const select = getEl('pdf-page'), prev = getEl('pdf-prev'), next = getEl('pdf-next');
+    const fit = getEl('pdf-fit'), save = getEl('pdf-save'), error = getEl('pdf-error');
+    const saveLabel = save.querySelector('span');
+    let pages = [];
+    function zoom(expanded) {
+        sheet.classList.toggle('zoomed', expanded);
+        fit.setAttribute('aria-pressed', String(expanded));
+        fit.textContent = expanded ? 'พอดีหน้า' : 'ขยาย';
+        sheet.scrollTo(0, 0);
+    }
+    function display(index) {
+        const item = pages[index];
+        if (!item) return;
+        select.selectedIndex = index;
+        prev.disabled = index === 0;
+        next.disabled = index === pages.length - 1;
+        if (image.src) URL.revokeObjectURL(image.src);
+        image.alt = ['รูปที่ ' + item.figure, item.title, item.label].filter(Boolean).join(' · ');
+        image.src = URL.createObjectURL(item.image);
+        const paper = item.paper.slice(0, 2).toUpperCase() + (item.paper.endsWith('l') ? ' แนวนอน' : ' แนวตั้ง');
+        getEl('pdf-details').textContent = paper + ' · ' + item.dpi + ' dpi · ' + pages.length + ' หน้า';
+        zoom(false);
+    }
+    select.onchange = () => display(select.selectedIndex);
+    prev.onclick = () => display(select.selectedIndex - 1);
+    next.onclick = () => display(select.selectedIndex + 1);
+    fit.onclick = () => zoom(!sheet.classList.contains('zoomed'));
+    getEl('pdf-close').onclick = () => dialog.close();
+    dialog.onclose = () => {
+        URL.revokeObjectURL(image.src);
+        image.removeAttribute('src');
+        select.replaceChildren();
+        pages = [];
+    };
+    save.onclick = async () => {
+        const job = pages;
+        save.disabled = true;
+        error.textContent = '';
+        saveLabel.textContent = 'กำลังสร้าง PDF…';
+        try {
+            if (!window.PDFLib) await loadScript('https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js');
+            const doc = await PDFLib.PDFDocument.create();
+            doc.setTitle(job[0].title);
+            doc.setCreator('Map Tools');
+            const font = await embedSearchFont(doc);
+            for (const item of job) {
+                if (!dialog.open || job !== pages) return;
+                const [width, height] = PAPER_MM[item.paper].map(mm => mm * 72 / 25.4);
+                const picture = await doc.embedJpg(await item.image.arrayBuffer());
+                const page = doc.addPage([width, height]);
+                page.drawImage(picture, { x: 0, y: 0, width, height });
+                addSearchText(page, item.search, font);
+            }
+            const bytes = await doc.save();
+            if (!dialog.open || job !== pages) return;
+            const size = new Set(job.map(item => item.paper.slice(0, 2).toUpperCase()));
+            const name = 'MapTools-' + [...size].join('-') + '-' + job.length + '.pdf';
+            downloadBlob(new Blob([bytes], { type: 'application/pdf' }), name);
+        } catch (err) {
+            if (job === pages) error.textContent = err.message === 'Sarabun' ? 'โหลดฟอนต์ไทยไม่ได้ ลองดาวน์โหลดอีกครั้ง' : window.PDFLib && window.fontkit
+                ? 'สร้าง PDF ไม่สำเร็จ ลองลดจำนวนหน้าหรือความละเอียด'
+                : 'โหลดเครื่องมือ PDF ไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองดาวน์โหลดอีกครั้ง';
+        } finally {
+            if (job === pages) resetSave();
+        }
+    };
+    function resetSave() {
+        save.disabled = false;
+        saveLabel.textContent = 'ดาวน์โหลด PDF';
+    }
+    return items => {
+        pages = items;
+        error.textContent = '';
+        resetSave();
+        getEl('pdf-navigation').hidden = items.length === 1;
+        select.replaceChildren(...items.map((_, i) => new Option('หน้า ' + (i + 1) + ' / ' + items.length, i)));
+        display(0);
+        dialog.showModal();
+    };
+})();
+async function openComparisonPdf(blob, label, rows) {
+    const comparison = { rows, title: 'เปรียบเทียบปริมาณจราจรก่อน–หลัง', paper: getEl('comparison-paper').value };
+    const sheet = await makePdfSheet(blob, { page: 1, total: 1, label, comparison });
+    pdfPreview([sheet]);
+}
+getEl('export-pdf').onclick = async () => {
+    const sheet = await runExport(false, { page: 1, total: 1 });
+    if (sheet) pdfPreview([sheet]);
+};
 
 function downloadBlob(blob, name) {
     const link = document.createElement('a');
@@ -2448,37 +2831,47 @@ function parseLatLng(text) {
     return L.latLng(lat, lng);
 }
 
+let pendingSearch;
+function clearSearchResults() {
+    pendingSearch?.abort();
+    pendingSearch = null;
+    searchResults.textContent = '';
+}
+
 function performSearch() {
+    clearSearchResults();
     const query = searchInput.value.trim();
     if (!query) return;
 
     const coord = parseLatLng(query);
     if (coord) {
         map.flyTo(coord, Math.max(map.getZoom(), 17));
-        searchResults.innerHTML = '';
         searchInput.blur();
         showCreateModal(coord);
         return;
     }
 
-    searchResults.innerHTML = 'กำลังค้นหา...';
-    
-    fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&accept-language=th`)
+    searchResults.textContent = 'กำลังค้นหา...';
+    pendingSearch = new AbortController();
+    const { signal } = pendingSearch;
+    fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&accept-language=th`, { signal })
     .then(response => {
         if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
         return response.json();
     })
     .then(data => {
-        if (searchResultMarker) {
-            const index = markers.indexOf(searchResultMarker);
-            if (index > -1) markers.splice(index, 1);
-            map.removeLayer(searchResultMarker);
-            searchResultMarker = null;
-        }
-
+        if (signal.aborted) return;
         if (data && data.length > 0) {
             const result = data[0];
-            const latlng = [result.lat, result.lon];
+            const latlng = L.latLng(result.lat, result.lon);
+            // Only replace an untouched search result. Saving, dragging or annotating it keeps the pin.
+            const previous = searchResultMarker;
+            if (previous && !previous.radii.length && !previous.labelOffset && !previous.pinOffset) {
+                const index = markers.indexOf(previous);
+                if (index > -1) markers.splice(index, 1);
+                previous.circleLayerGroup.remove();
+                previous.remove();
+            }
             map.flyTo(latlng, 16);
             
             searchResultMarker = createMarkerFromData({
@@ -2487,14 +2880,19 @@ function performSearch() {
                 latlng: latlng,
                 radii: []
             });
+            searchResultMarker.once('dragend', e => {
+                if (e.target === searchResultMarker) searchResultMarker = null;
+            });
+            updateLegend();
+            recordHistory();
             searchResultMarker.openPopup();
-            
-            searchResults.innerHTML = '';
+            searchResults.textContent = '';
         } else {
-            searchResults.innerHTML = 'ไม่พบผลลัพธ์';
+            searchResults.textContent = 'ไม่พบผลลัพธ์';
         }
     })
     .catch(err => {
+        if (signal.aborted) return;
         console.error("Search error:", err);
         searchResults.innerHTML = 'เกิดข้อผิดพลาดในการค้นหา';
     });
@@ -2630,7 +3028,6 @@ deleteTextBtn.addEventListener('click', () => {
     if (textMarkerToEdit) {
         itemToDelete = { type: 'shape', layer: textMarkerToEdit };
         setDeleteConfirm('ข้อความ', textMarkerToEdit.labelText);
-        textModal.classList.add('hidden');
         deleteConfirmModal.classList.remove('hidden');
     }
 });
@@ -2654,6 +3051,7 @@ rotationSlider.addEventListener('input', () => {
 
 closeRotateModalBtn.addEventListener('click', () => {
     rotateModal.classList.add('hidden');
+    if (textModal.classList.contains('hidden')) textMarkerToEdit = null;
 });
 
 
@@ -2688,7 +3086,8 @@ const MAPLIBRE_JS = 'https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplib
 const MAPLIBRE_CSS = 'https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl.css';
 const MAPLIBRE_LEAFLET_JS = 'https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js';
 const OPENFREEMAP_ATTRIBUTION = '<a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/" target="_blank">OpenMapTiles</a> Data from <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>';
-const VERSATILES_ATTRIBUTION = '<a href="https://versatiles.org" target="_blank">VersaTiles</a> © <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> contributors';
+const VERSATILES_ATTRIBUTION = '<a href="https://versatiles.org" target="_blank">VersaTiles</a> © <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> contributors' +
+    ' · <a href="https://esa-worldcover.org/en/data-access">ESA WorldCover 2021</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>)';
 // Free, no API key. OpenFreeMap: openfreemap.org; VersaTiles: versatiles.org.
 const VECTOR_STYLES = {
     'Vector · Liberty (คมชัด)': { url: 'https://tiles.openfreemap.org/styles/liberty', attribution: OPENFREEMAP_ATTRIBUTION },
@@ -2725,6 +3124,77 @@ function ensureMapLibre() {
     return mapLibreLoading;
 }
 
+// OpenMapTiles uses class, VersaTiles uses kind. Filter features rather than
+// hiding a whole layer: one layer can draw both secondary and tertiary roads.
+const vectorOriginals = new WeakMap();
+const defaultVectorStyle = {};
+function paintVectorStyle(gl, style = defaultVectorStyle) {
+    const original = vectorOriginals.get(gl);
+    if (!original?.layers || original.applied === style) return;
+    const previous = original.applied;
+    for (const layer of original.layers) {
+        const { id, type, 'source-layer': source } = layer;
+        const hiddenBy = ['poi', 'pois', 'public_transport', 'aerodrome_label'].includes(source) ? 'hidePoi' :
+            ['building', 'buildings', 'addresses', 'housenumber'].includes(source) ? 'hideBuildings' : null;
+        if (hiddenBy && previous[hiddenBy] !== style[hiddenBy]) {
+            gl.setLayoutProperty(id, 'visibility', style[hiddenBy] ? 'none' : layer.layout?.visibility ?? null);
+        }
+        const road = ['transportation', 'transportation_name', 'streets', 'street_labels', 'street_polygons',
+            'streets_polygons_labels'].includes(source) && !/rail|subway|cablecar|ferry|pier|airport/.test(id);
+        if (road && previous.mainRoads !== style.mainRoads) {
+            const field = source.startsWith('transportation') ? 'class' : 'kind';
+            const major = ['match', ['get', field], ['motorway', 'trunk', 'primary', 'secondary'], true, false];
+            const filter = layer.filter ? ['all', layer.filter, major] : major;
+            gl.setFilter(id, style.mainRoads ? filter : layer.filter ?? null);
+        }
+        if (!['line', 'fill', 'background'].includes(type)) continue;
+        let color;
+        if (road && !/casing|:outline|:bridge/.test(id)) color = 'road';
+        else if (id === 'landcover-water-area' ||
+            (id !== 'land-glacier' && ['water', 'waterway', 'water_lines', 'water_polygons', 'ocean'].includes(source))) color = 'water';
+        else if (id === 'background' || id === 'land-glacier' ||
+            ['land', 'landcover', 'landuse', 'park', 'sites'].includes(source)) color = 'land';
+        const property = type + '-color';
+        if (color && previous[color] !== style[color] && layer.paint?.[property] != null) {
+            gl.setPaintProperty(id, property, style[color] ?? layer.paint[property]);
+        }
+    }
+    original.applied = style;
+}
+function syncVectorStyle() {
+    getEl('vector-hint').hidden = !!currentLayer.isVectorBasemap;
+    getEl('vector-style').hidden = !currentLayer.isVectorBasemap;
+    if (!currentLayer.isVectorBasemap) return;
+    const style = activeLayout().vectorStyle;
+    getEl('vector-name').textContent = currentBaseMapName.replace(/^Vector · /, '').split(' (')[0];
+    for (const [key, id] of Object.entries(vectorFlags)) getEl(id).checked = !!style?.[key];
+    for (const key of vectorColors) {
+        const input = getEl('vector-' + key), swatch = input.nextElementSibling;
+        input.value = style?.[key] || input.defaultValue;
+        swatch.style.backgroundColor = style?.[key] || '';
+        swatch.textContent = style?.[key] ? '' : 'เดิม';
+    }
+    getEl('vector-reset').disabled = !style;
+    paintVectorStyle(currentLayer.getMaplibreMap(), style);
+}
+function changeVectorStyle(patch) {
+    if (exportLayout || study.busy) return;
+    // Replace instead of mutating the settings shared with a saved frame.
+    const style = patch && readVectorStyle({ ...mapLayout.vectorStyle, ...patch });
+    if (style) mapLayout.vectorStyle = style;
+    else delete mapLayout.vectorStyle;
+    syncVectorStyle();
+    recordHistory();
+    autosaveNow();
+}
+for (const [key, id] of Object.entries(vectorFlags)) {
+    getEl(id).onchange = event => changeVectorStyle({ [key]: event.target.checked });
+}
+for (const key of vectorColors) {
+    getEl('vector-' + key).onchange = event => changeVectorStyle({ [key]: event.target.value });
+}
+getEl('vector-reset').onclick = () => changeVectorStyle(null);
+
 // Show Thai names (fallback: local name) instead of "Latin + Thai" on two lines.
 function useThaiLabels(glMap) {
     glMap.getStyle().layers.forEach(layer => {
@@ -2739,7 +3209,8 @@ function useThaiLabels(glMap) {
 function createVectorLayer(styleDef) {
     const layer = L.maplibreGL({
         style: styleDef.url,
-        attribution: styleDef.attribution,
+        // Leaflet also needs this credit after the adapter destroys its GL map on removal.
+        attributionControl: { customAttribution: styleDef.attribution },
         // needed so the WebGL canvas can be copied into exported images
         canvasContextAttributes: { preserveDrawingBuffer: true },
         preserveDrawingBuffer: true,
@@ -2749,11 +3220,17 @@ function createVectorLayer(styleDef) {
     return layer;
 }
 
-function attachThaiLabels(layer) {
+function attachVectorStyle(layer) {
     const gl = layer.getMaplibreMap && layer.getMaplibreMap();
-    if (!gl || gl._thaiLabelHook) return;
-    gl._thaiLabelHook = true;
-    const apply = () => { if (!gl._thaiLabelsApplied && gl.isStyleLoaded()) { gl._thaiLabelsApplied = true; useThaiLabels(gl); } };
+    if (!gl || vectorOriginals.has(gl)) return;
+    const original = { applied: defaultVectorStyle };
+    vectorOriginals.set(gl, original);
+    const apply = () => {
+        if (original.layers || !gl.isStyleLoaded()) return;
+        original.layers = gl.getStyle().layers;
+        useThaiLabels(gl);
+        paintVectorStyle(gl, activeLayout().vectorStyle);
+    };
     gl.on('styledata', apply);
     gl.on('error', event => {
         if (currentLayer !== layer || (!event.tile && !event.sourceId && gl.isStyleLoaded())) return;
@@ -2785,6 +3262,9 @@ async function switchBaseMap(name) {
             return;
         }
     }
+    // The GL adapter's resize handler reads its Leaflet map on the next frame.
+    // Let it finish after a paper export before the batch removes this layer.
+    if (currentLayer.isVectorBasemap) await new Promise(requestAnimationFrame);
     map.removeLayer(currentLayer);
     currentLayer = baseMaps[name];
     currentBaseMapName = name;
@@ -2792,7 +3272,8 @@ async function switchBaseMap(name) {
     vectorLoadFailed = false;
     map.addLayer(currentLayer);
     refreshBasemapWarning();
-    if (currentLayer.isVectorBasemap) attachThaiLabels(currentLayer);
+    if (currentLayer.isVectorBasemap) attachVectorStyle(currentLayer);
+    syncVectorStyle();
     markCurrentBaseMap();
     getEl('map').classList.remove('light-mode', 'dark-mode');
 }
@@ -2865,13 +3346,20 @@ const updateInputs = (color) => {
 };
 colorPickerInstance.on('color:change', updateInputs);
 
-hexInput.addEventListener('change', () => colorPickerInstance.color.set(hexInput.value));
-rInput.addEventListener('change', () => colorPickerInstance.color.set({ r: rInput.value }));
-gInput.addEventListener('change', () => colorPickerInstance.color.set({ g: gInput.value }));
-bInput.addEventListener('change', () => colorPickerInstance.color.set({ b: bInput.value }));
-hInput.addEventListener('change', () => colorPickerInstance.color.set({ h: hInput.value }));
-sInput.addEventListener('change', () => colorPickerInstance.color.set({ s: sInput.value }));
-lInput.addEventListener('change', () => colorPickerInstance.color.set({ l: lInput.value }));
+hexInput.addEventListener('change', () => {
+    const hex = hexInput.value.trim();
+    if (/^#?(?:[\da-f]{3}|[\da-f]{6})$/i.test(hex)) colorPickerInstance.color.set(hex);
+    updateInputs(colorPickerInstance.color);
+});
+for (const [space, inputs] of [['rgb', [rInput, gInput, bInput]], ['hsl', [hInput, sInput, lInput]]]) {
+    inputs.forEach((input, index) => input.addEventListener('change', () => {
+        const color = colorPickerInstance.color;
+        if (input.value !== '' && input.validity.valid) {
+            color[space] = { ...color[space], [space[index]]: input.valueAsNumber };
+        }
+        updateInputs(color);
+    }));
+}
 
 // --- Initialize Preset Palette ---
 presetColors.forEach(color => {
@@ -2907,16 +3395,37 @@ const activeLegendLayout = () => exportLayout ? exportLayout.legendLayout : lege
 const visibleLegend = () => exportFrame.querySelector('.survey-legend') || legendControl.getContainer();
 function readLegendLayout(value) {
     const { x, y, size } = value || {};
-    return [x, y].every(n => Number.isFinite(n) && n >= 0 && n <= 1) &&
-        Number.isInteger(size) && size >= 50 && size <= 200 ? { x, y, size } : null;
+    if (![x, y].every(n => Number.isFinite(n) && n >= 0 && n <= 1) ||
+        !Number.isInteger(size) || size < 50 || size > 200) return null;
+    const layout = { x, y, size };
+    if (value.scope === 'frame') layout.scope = 'frame';
+    if (value.counts === false) layout.counts = false;
+    if (value.columns === 2) layout.columns = 2;
+    if (Number.isInteger(value.font) && value.font >= 10 && value.font <= 26) layout.font = value.font;
+    if (typeof value.background === 'string' && /^#[0-9a-f]{6}$/i.test(value.background)) layout.background = value.background;
+    if (Number.isInteger(value.opacity) && value.opacity >= 0 && value.opacity <= 100) layout.opacity = value.opacity;
+    const name = text => typeof text === 'string' ? text.trim().slice(0, 60) : '';
+    if (name(value.heading)) layout.heading = name(value.heading);
+    if (Array.isArray(value.entries)) {
+        const entries = new Map();
+        for (const row of value.entries) {
+            const id = row?.id;
+            if (typeof id === 'string' && id.length <= 180 && (SURVEY_TYPE_ORDER.includes(id) || id === 'tmc' || id.startsWith('route:'))) {
+                entries.set(id, { id, label: name(row.label) });
+            }
+        }
+        if (entries.size) layout.entries = [...entries.values()];
+    }
+    return layout;
 }
 function setLegendLayout(layout) {
     if (exportLayout) exportLayout.legendLayout = layout;
     else legendLayout = layout;
 }
-function commitLegend(layout) {
+function commitLegend(layout, redraw = false) {
     setLegendLayout(layout);
-    positionLegend(visibleLegend());
+    if (redraw) renderLegend();
+    else positionLegend(visibleLegend());
     scheduleReportCheck();
     if (!exportLayout) {
         recordHistory();
@@ -2924,24 +3433,41 @@ function commitLegend(layout) {
     }
 }
 function positionLegend(div, layout = activeLegendLayout(), point) {
-    getEl('export-legend-edit').disabled = !exportLegend.checked || !div?.querySelector('.survey-legend-row, .tmc-legend');
+    getEl('export-legend-edit').disabled = !exportLegend.checked;
     if (!div) return;
+    div.classList.remove('dark-legend');
+    const framing = document.body.classList.contains('export-framing');
+    const surface = div.parentElement === exportFrame ? exportFrame : map.getContainer();
     if (!layout) {
         div.removeAttribute('style');
-        return;
+        if (!framing) return;
+        // Fit the default key only when the frame clips it or the footer covers it.
+        const key = div.getBoundingClientRect(), frame = surface.getBoundingClientRect();
+        const covered = [...surface.querySelectorAll('.leaflet-control-scale, .leaflet-control-attribution')].some(el => {
+            const r = el.getBoundingClientRect();
+            return r.width && key.right > r.left && key.bottom > r.top;
+        });
+        if (!covered && key.top >= frame.top && key.right <= frame.right) return;
+        layout = defaultLegend;
     }
+    const color = layout.background || '#ffffff';
+    const [r, g, b] = color.match(/[0-9a-f]{2}/gi).map(n => parseInt(n, 16));
+    const opacity = (layout.opacity ?? 95) / 100;
+    const dark = opacity >= .5 && (r * .299 + g * .587 + b * .114) < 135;
+    div.classList.toggle('dark-legend', dark);
+    div.style.color = dark ? 'white' : '';
+    div.style.backgroundColor = `rgba(${r},${g},${b},${opacity})`;
+    div.style.fontSize = layout.font ? layout.font + 'px' : '';
     Object.assign(div.style, { position: 'absolute', width: 'max-content', margin: '0', bottom: 'auto',
         maxWidth: 'none', maxHeight: 'none', overflow: 'visible', transformOrigin: 'top left' });
     const parent = div.offsetParent;
     if (!parent) return;
-    const surface = div.parentElement === exportFrame ? exportFrame : map.getContainer();
     const area = surface.getBoundingClientRect(), origin = parent.getBoundingClientRect();
-    const framing = document.body.classList.contains('export-framing');
     const pad = Math.min(framing ? 10 : 6, area.width / 8, area.height / 8);
     let top = pad, bottom;
     if (framing) {
         const height = selector => surface.querySelector(selector)?.getBoundingClientRect().height || 0;
-        bottom = Math.min(area.height / 3, Math.max(18, height('.leaflet-control-attribution') + height('.leaflet-control-scale') + 8));
+        bottom = Math.min(area.height * .6, Math.max(18, height('.leaflet-control-attribution') + height('.leaflet-control-scale') + 8));
     } else {
         const credit = map.attributionControl.getContainer().getBoundingClientRect();
         const dock = getEl('map-dock').getBoundingClientRect();
@@ -2954,7 +3480,7 @@ function positionLegend(div, layout = activeLegendLayout(), point) {
     const dx = width - div.offsetWidth * scale, dy = height - div.offsetHeight * scale;
     if (point) {
         const fraction = (offset, span, fallback) => span < 1 ? fallback : Math.min(1, Math.max(0, offset / span));
-        layout = { x: fraction(point.x - area.left - pad, dx, layout.x), y: fraction(point.y - area.top - top, dy, layout.y), size: layout.size };
+        layout = { ...layout, x: fraction(point.x - area.left - pad, dx, layout.x), y: fraction(point.y - area.top - top, dy, layout.y) };
     }
     div.style.left = (area.left - origin.left - parent.clientLeft + pad + layout.x * dx) + 'px';
     div.style.top = (area.top - origin.top - parent.clientTop + top + layout.y * dy) + 'px';
@@ -2973,7 +3499,8 @@ function syncLegendSize() {
 legendSizer.addEventListener('beforetoggle', event => {
     if (event.newState === 'open') {
         syncLegendSize();
-        legendSizer.classList.toggle('above', visibleLegend().getBoundingClientRect().bottom > innerHeight - 80);
+        syncLegendOptions();
+        legendSizer.classList.toggle('above', visibleLegend().getBoundingClientRect().bottom > innerHeight / 2);
     }
 });
 const resizedLegend = () => ({ ...(activeLegendLayout() || defaultLegend), size: legendSize.valueAsNumber });
@@ -2982,7 +3509,7 @@ legendSize.oninput = () => {
     positionLegend(visibleLegend(), resizedLegend());
 };
 legendSize.onchange = () => commitLegend(resizedLegend());
-getEl('legend-reset').onclick = () => { commitLegend(null); syncLegendSize(); };
+getEl('legend-reset').onclick = () => { commitLegend(null, true); syncLegendSize(); syncLegendOptions(); };
 
 // The preview is cloned, so delegate gestures from the two stable containers.
 // Render the drag directly and commit only on release, even across autosaves.
@@ -3021,45 +3548,167 @@ for (const root of [legendControl.getContainer(), exportFrame]) {
     });
 }
 
-function updateLegend() {
+// The editor lists the whole project, including temporarily hidden entries.
+// The rendered key filters those entries by layer and geographic anchor first.
+function legendEntries(layout, area, editing = false) {
+    const contains = point => !area || inArea(area, map.latLngToContainerPoint(point));
+    const counts = new Map();
+    for (const m of markers) {
+        const type = m.pointType;
+        if (type === 'general' || (!editing && hiddenLayers.has(type)) || !contains(m.getLatLng())) continue;
+        counts.set(type, (counts.get(type) || 0) + 1);
+    }
+    const entries = SURVEY_TYPE_ORDER.filter(id => counts.has(id)).map(id =>
+        ({ id, caption: SURVEY_TYPES[id].label, count: counts.get(id) }));
+    const routes = new Map();
+    drawnItems.eachLayer(layer => {
+        if (!editing && !map.hasLayer(layer)) return;
+        const caption = routingCaption(layer);
+        if (!caption || (area && !routeInLegend(layer, area))) return;
+        const color = safeColor(layer.options.color);
+        const id = 'route:' + color + ':' + caption;
+        routes.set(id, { id, caption, color, area: layer instanceof L.Polygon });
+    });
+    entries.push(...routes.values());
+    const periods = editing ? tmc.count : tmc.legend(contains);
+    if (periods) entries.push({ id: 'tmc', caption: 'ปริมาณจราจรทางแยก · คัน/ชม.', periods });
+    const custom = new Map(layout?.entries?.map(({ id, label }, index) => [id, { label, index }]));
+    for (const entry of entries) entry.label = custom.get(entry.id)?.label || '';
+    const order = item => custom.get(item.id)?.index ?? custom.size;
+    return entries.sort((a, b) => order(a) - order(b));
+}
+
+// A route can cross the frame even when both endpoints are outside it.
+function routeInLegend(layer, area) {
+    const bounds = L.bounds([area.left, area.top], [area.right, area.bottom]);
+    const polygon = layer instanceof L.Polygon;
+    function intersects(line) {
+        if (Array.isArray(line[0])) return line.some(intersects);
+        const points = line.map(point => map.latLngToContainerPoint(point));
+        if (polygon) return L.PolyUtil.clipPolygon(points, bounds).length > 0;
+        return points.some((point, i) => i > 0 && L.LineUtil.clipSegment(points[i - 1], point, bounds));
+    }
+    return intersects(layer.getLatLngs());
+}
+
+function appendLegendSymbol(row, item) {
+    if (item.count) row.insertAdjacentHTML('beforeend', surveySymbolSvg(item.id, 20));
+    else if (item.color) {
+        const swatch = L.DomUtil.create('span', item.area ? 'contour-color' : 'route-color', row);
+        swatch.style.background = item.color;
+    } else L.DomUtil.create('span', '', row).textContent = 'TMC';
+}
+
+function renderLegend(frame) {
+    const div = legendControl.getContainer();
+    const layout = activeLegendLayout();
+    const area = layout?.scope === 'frame' ? frame || (exportFrame.classList.contains('hidden')
+        ? map.getContainer() : exportFrame).getBoundingClientRect() : null;
+    const entries = legendEntries(layout, area);
+    div.classList.toggle('hidden', !legendVisible || !entries.length);
+    const heading = escapeHtml(layout?.heading || 'คำอธิบายสัญลักษณ์');
+    const titleClass = 'survey-legend-title' + (layout?.heading || layout?.font ? ' legend-text' : '');
+    div.innerHTML = document.body.classList.contains('exporting')
+        ? `<div class="${titleClass}">${heading}</div>`
+        : `<button type="button" class="${titleClass}" popovertarget="legend-sizer"
+            title="ลากหรือใช้ปุ่มลูกศรเพื่อย้าย แตะเพื่อตั้งค่า" aria-label="คำอธิบายสัญลักษณ์ ใช้ปุ่มลูกศรเพื่อย้าย กดเพื่อตั้งค่า">
+            ${heading}<i class="ph ph-sliders-horizontal" aria-hidden="true"></i></button>`;
+    const rows = layout?.columns === 2 && entries.length > 1 ? L.DomUtil.create('div', 'legend-columns', div) : div;
+    for (const item of entries) {
+        if (item.id === 'tmc') {
+            const key = L.DomUtil.create('div', 'tmc-legend', rows);
+            L.DomUtil.create('b', '', key).textContent = item.label || item.caption;
+            key.insertAdjacentHTML('beforeend', item.periods);
+            continue;
+        }
+        const row = L.DomUtil.create('div', 'survey-legend-row', rows);
+        appendLegendSymbol(row, item);
+        L.DomUtil.create('span', item.label ? 'legend-text' : '', row).textContent = item.label || item.caption;
+        if (item.count && layout?.counts !== false) {
+            L.DomUtil.create('span', 'survey-legend-count', row).textContent = item.count + ' จุด';
+        }
+    }
+    positionLegend(div);
+    if (document.body.classList.contains('export-framing')) previewExport();
+}
+
+function updateLegend(frame) {
     syncSurveyLayers();
     if (!pointPanel.hidden) renderPoints();
-    const div = legendControl.getContainer();
-    if (!div) return;
-    const counts = {};
-    markers.forEach(m => {
-        const t = normalizeType(m.pointType);
-        if (t !== 'general' && !hiddenLayers.has(t)) counts[t] = (counts[t] || 0) + 1;
-    });
-    const types = SURVEY_TYPE_ORDER.filter(t => counts[t]);
     if (document.getElementById('empty-hint')) updateEmptyState();
-    const routingKeys = new Map();
-    drawnItems.eachLayer(layer => {
-        if (!map.hasLayer(layer)) return;
-        const caption = routingCaption(layer);
-        if (caption) {
-            const color = safeColor(layer.options.color);
-            routingKeys.set(caption + color, { caption, color, area: layer instanceof L.Polygon });
+    renderLegend(frame);
+}
+
+const legendFields = ['scope', 'counts', 'columns', 'font', 'background', 'opacity', 'heading'];
+const legendField = key => getEl('legend-' + key);
+function syncLegendOptions() {
+    const layout = activeLegendLayout() || defaultLegend;
+    legendField('scope').value = layout.scope || 'project';
+    legendField('counts').checked = layout.counts !== false;
+    legendField('columns').value = layout.columns || 1;
+    legendField('font').value = layout.font || 14;
+    legendField('background').value = layout.background || '#ffffff';
+    legendField('opacity').value = layout.opacity ?? 95;
+    getEl('legend-alpha').textContent = legendField('opacity').value + '%';
+    legendField('heading').value = layout.heading || '';
+    editLegendEntries(legendEntries(layout, null, true));
+}
+function legendChange(patch) {
+    commitLegend(readLegendLayout({ ...(activeLegendLayout() || defaultLegend), ...patch }), true);
+}
+for (const key of legendFields) {
+    const input = legendField(key);
+    const value = () => key === 'counts' ? input.checked : ['columns', 'font', 'opacity'].includes(key) ?
+        Number(input.value) : input.value;
+    input.onchange = () => {
+        if (key === 'font' && (!input.value || !input.checkValidity())) {
+            input.value = activeLegendLayout()?.font || 14;
+            return;
+        }
+        legendChange({ [key]: value() });
+    };
+    if (key === 'opacity' || key === 'background') input.oninput = () => {
+        if (key === 'opacity') getEl('legend-alpha').textContent = input.value + '%';
+        positionLegend(visibleLegend(), { ...(activeLegendLayout() || defaultLegend), [key]: value() });
+    };
+}
+function editLegendEntries(entries) {
+    const list = getEl('legend-entries');
+    list.replaceChildren();
+    const save = () => {
+        // A different scenario may have entries absent here. Keep their original slots.
+        const edited = entries.map(({ id, label }) => ({ id, label }));
+        const visible = new Set(edited.map(row => row.id));
+        let index = 0;
+        const merged = (activeLegendLayout()?.entries || []).map(row => visible.has(row.id) ? edited[index++] : row);
+        legendChange({ entries: merged.concat(edited.slice(index)) });
+    };
+    entries.forEach((entry, index) => {
+        const row = L.DomUtil.create('div', '', list);
+        appendLegendSymbol(row, entry);
+        const input = L.DomUtil.create('input', '', row);
+        input.maxLength = 60;
+        input.dataset.entry = entry.id;
+        input.placeholder = entry.caption;
+        input.setAttribute('aria-label', 'ชื่อ ' + entry.caption);
+        input.value = entry.label;
+        input.onchange = () => { entry.label = input.value.trim(); save(); };
+        for (const step of [-1, 1]) {
+            const to = index + step;
+            const button = L.DomUtil.create('button', '', row);
+            button.type = 'button';
+            button.disabled = !entries[to];
+            button.textContent = step < 0 ? '↑' : '↓';
+            button.setAttribute('aria-label', 'เลื่อน' + entry.caption + (step < 0 ? 'ขึ้น' : 'ลง'));
+            button.onclick = () => {
+                [entries[index], entries[to]] = [entries[to], entries[index]];
+                save();
+                editLegendEntries(entries);
+                const target = list.children[to].querySelectorAll('button')[step < 0 ? 0 : 1];
+                (target.disabled ? list.children[to].querySelector('input') : target).focus();
+            };
         }
     });
-    const tmcKey = tmc.legend();
-    div.classList.toggle('hidden', !legendVisible || (!types.length && !routingKeys.size && !tmcKey));
-    const title = document.body.classList.contains('exporting')
-        ? '<div class="survey-legend-title">คำอธิบายสัญลักษณ์</div>'
-        : `<button type="button" class="survey-legend-title" popovertarget="legend-sizer"
-            title="ลากหรือใช้ปุ่มลูกศรเพื่อย้าย แตะเพื่อปรับขนาด" aria-label="คำอธิบายสัญลักษณ์ ใช้ปุ่มลูกศรเพื่อย้าย กดเพื่อปรับขนาด">
-            คำอธิบายสัญลักษณ์<i class="ph ph-sliders-horizontal" aria-hidden="true"></i></button>`;
-    div.innerHTML = title + types.map(t =>
-        `<div class="survey-legend-row">${surveySymbolSvg(t, 20)}<span>${escapeHtml(SURVEY_TYPES[t].label)}</span><span class="survey-legend-count">${counts[t]} จุด</span></div>`
-    ).join('');
-    for (const { caption, color, area } of routingKeys.values()) {
-        const row = L.DomUtil.create('div', 'survey-legend-row', div);
-        const swatch = L.DomUtil.create('span', area ? 'contour-color' : 'route-color', row);
-        swatch.style.background = color;
-        row.append(caption);
-    }
-    if (tmcKey) div.insertAdjacentHTML('beforeend', tmcKey);
-    positionLegend(div);
 }
 
 toggleLegendBtn.setAttribute('aria-pressed', 'true');
@@ -3547,7 +4196,7 @@ map.on('draw:created draw:edited draw:deleted', recordHistorySoon);
 document.addEventListener('keydown', (e) => {
     const target = e.target;
     const typing = target && (target.matches?.('input:not([type=range]), textarea, select') || target.isContentEditable);
-    if (typing || study.busy || exportLayout || getEl('tmc-editor').open || !(e.ctrlKey || e.metaKey)) return;
+    if (typing || study.busy || exportLayout || document.querySelector('dialog[open]') || !(e.ctrlKey || e.metaKey)) return;
     const key = e.key.toLowerCase();
     if (key === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
     else if ((key === 'z' && e.shiftKey) || key === 'y') { e.preventDefault(); redo(); }
@@ -3712,6 +4361,12 @@ INSPECTOR_IDS.forEach(id => {
 document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || study.busy || document.querySelector('dialog[open]') || document.body.classList.contains('exporting')) return;
     if (legendSizer.hidePopover && legendSizer.matches(':popover-open')) return;
+    if (!colorPickerModal.classList.contains('hidden')) return cancelColorBtn.click();
+    if (!deleteConfirmModal.classList.contains('hidden')) return cancelDeleteBtn.click();
+    if (!rotateModal.classList.contains('hidden')) return closeRotateModalBtn.click();
+    // Escape closes one layer at a time. Keep an unfinished export frame
+    // when its diagram alignment or sizing panel handles the key.
+    if (!getEl('align-panel').hidden || !getEl('tmc-sizer').hidden) return;
     if (!surveySecondary.hidden) {
         setSurveyMore(false);
         surveyMore.focus();
@@ -3844,7 +4499,7 @@ getEl('reset-labels').onclick = () => {
         positionPin(marker, undefined);
         positionLabel(marker, undefined);
     }
-    tmc.restore(tmc.serialize().map(d => ({ ...d, badgeOffset: undefined })), tmc.links);
+    tmc.restore(tmc.serialize().map(d => ({ ...d, badgeOffset: d.layoutLocked ? d.badgeOffset : undefined })), tmc.links);
     recordHistory();
 };
 
@@ -3929,12 +4584,13 @@ function closeFloatingPanels() {
     startOptions.open = false;
     if (!fileMenu.classList.contains('hidden')) showFiles(false);
     if (!toolPanel.classList.contains('hidden')) toolPanel.classList.add('hidden');
-    searchResults.textContent = '';
+    clearSearchResults();
 }
 
 controlsContainer.addEventListener('click', event => {
     const target = event.target.closest('button,input');
     if (!target || target.closest('#drawing-status')) return;
+    if (!target.closest('#search-panel')) clearSearchResults();
     hideContextMenu();
     activePin?.closePopup();
     if (target !== surveyToggle) closeSurveyTools();
@@ -3953,7 +4609,7 @@ fileMenu.addEventListener('click', event => {
     }
 });
 map.on('click contextmenu', closeFloatingPanels);
-searchInput.addEventListener('input', () => { searchResults.textContent = ''; });
+searchInput.addEventListener('input', clearSearchResults);
 searchInput.addEventListener('focus', () => {
     activePin?.closePopup();
     closeFloatingPanels();
@@ -5085,6 +5741,16 @@ const tmc = (() => {
     const destinations = (d, i) => arms(d).filter(to => d.geometry !== 'segment' || to !== i)
         .map(to => ({ to, index: slot(i, to) }));
     const visibleCounts = d => arms(d).flatMap(i => destinations(d, i).map(({ index }) => d.counts[index]));
+    // Exclusions belong to directed slots, independent of the drawn lanes,
+    // current geometry, period and volume type. Never erase recorded values.
+    const isExcluded = (d, index) => !!d.excluded?.includes(index);
+    function setExcluded(d, index, excluded) {
+        const slots = new Set(d.excluded);
+        if (excluded) slots.add(index);
+        else slots.delete(index);
+        if (slots.size) d.excluded = [...slots].sort((a, b) => a - b);
+        else delete d.excluded;
+    }
     const visibleLanes = (d, i) => d.geometry === 'segment' ? d.lanes[i].map(() => 'S') : d.lanes[i];
     function validAngles(d) {
         const angles = arms(d).map(i => bearing(d, i)).sort((a, b) => a - b);
@@ -5116,6 +5782,8 @@ const tmc = (() => {
         if (!Number.isSafeInteger(id) || id < 1 || !Number.isFinite(point?.lat) || Math.abs(point.lat) > 90 ||
             !Number.isFinite(point.lng) || Math.abs(point.lng) > 180) return null;
         const geometry = typeof row.geometry === 'string' && Object.hasOwn(bearings, row.geometry) ? row.geometry : 'standard';
+        const excluded = Array.isArray(row.excluded) ? [...new Set(row.excluded.filter(i =>
+            Number.isInteger(i) && i >= 0 && i < 36))].sort((a, b) => a - b) : [];
         const counts = Array.from({ length: geometry === 'five' || geometry === 'six' || row.counts?.length > 16 ? 36 : 16 }, (_, i) => {
             const values = {};
             for (const key of countKeys) {
@@ -5128,6 +5796,7 @@ const tmc = (() => {
             id, point: latLngPlain(point), name: String(row.name ?? '').slice(0, 48),
             offset: pixelOffset(offset) || [210, -100],
             ...(row.positionLocked === true && { positionLocked: true }),
+            ...(row.layoutLocked === true && { layoutLocked: true }),
             ...(badgeOffset && { badgeOffset }),
             angle: Number.isInteger(angle) && Math.abs(angle) <= angleLimit(geometry) ? angle : 0,
             size: Number.isInteger(size) && size >= 120 && size <= 720 ? size : 320,
@@ -5142,6 +5811,7 @@ const tmc = (() => {
             style: style === 'single' ? 'single' : 'double',
             period: Object.keys(periods).includes(period) ? period : 'am',
             extra: Object.keys(extras).includes(extra) ? extra : 'none',
+            ...(excluded.length && { excluded }),
             counts
         };
     }
@@ -5277,13 +5947,14 @@ const tmc = (() => {
 
     // Each neighbouring pair owns one rounded corner. Limit its setback
     // so an acute pair cannot consume the adjacent arrows or number columns.
-    function radialDiagram(data, highlight) {
+    function radialDiagram(data, highlight, labels) {
         if (!validAngles(data)) return '<text text-anchor="middle" fill="#ae281e" font-size="18">ปรับมุมแต่ละขาให้ห่างกันอย่างน้อย 30°</text>';
         const double = data.style === 'double';
         const legs = arms(data).map(i => {
             const angle = bearing(data, i);
             const moves = destinations(data, i).flatMap(({ to, index }) => {
-                const lines = labelLines(data, data.counts[index]);
+                if (isExcluded(data, index)) return [];
+                const lines = labels(data, data.counts[index], index);
                 const delta = turnDelta(data, i, to);
                 return lines ? [{ to, lines, delta }] : [];
             }).sort((a, b) => (a.delta || 360) - (b.delta || 360));
@@ -5393,10 +6064,12 @@ const tmc = (() => {
         return `<g transform="translate(0 6) rotate(${flip ? -90 : 90})" fill="#142531">${labels}</g>`;
     }
 
-    function diagram(data, highlight = -1) {
+    function diagram(data, highlight = -1, labels = labelLines) {
         const double = data.style === 'double';
         const rows = directions.map((_, i) => turns.flatMap((_, k) => {
-            const lines = hasTurn(data, i, k) && labelLines(data, data.counts[i * 4 + k]);
+            const index = i * 4 + k;
+            if (isExcluded(data, index)) return [];
+            const lines = hasTurn(data, i, k) && labels(data, data.counts[index], index);
             return lines ? [{ turn: k, lines }] : [];
         }));
         const paired = rows.some(row => row.some(entry => entry.lines.length > 1));
@@ -5408,7 +6081,7 @@ const tmc = (() => {
             return Math.max(48, (n - 1) * spacing * (paired ? 0.65 : 0.9) + (dense ? 24 : 28));
         });
         const custom = radial(data);
-        let art = custom ? radialDiagram(data, highlight) : road(data, widths);
+        let art = custom ? radialDiagram(data, highlight, labels) : road(data, widths);
         if (!custom) rows.forEach((row, i) => {
             if (i === data.missing) return;
             const half = widths[i % 2], mouth = double ? widths[1 - i % 2] + 10 : 28;
@@ -5443,6 +6116,11 @@ const tmc = (() => {
             });
             art += '</g>';
         });
+        // Comparison sheets provide a shared caption for all three circles.
+        if (labels !== labelLines) return `<svg xmlns="http://www.w3.org/2000/svg" width="904" height="904"
+            viewBox="-226 -226 452 452" font-weight="600" aria-hidden="true">
+            <circle r="220" fill="white"/><g transform="rotate(${data.angle})">${art}</g>
+            <circle r="220" fill="none" stroke="${navy}" stroke-width="3"/></svg>`;
         const name = title(data), font = 'Sarabun, Tahoma, sans-serif';
         const fit = fitText(name, 24, 205, font);
         return `<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="-226 -252 452 478"
@@ -5454,6 +6132,58 @@ const tmc = (() => {
             <path d="M-80 -237v27" stroke="#668096" stroke-width="1.5"/>
             <text x="-114" y="-215" font-size="22" text-anchor="middle" fill="#9fe9e2">${number(data.id)}</text>
             <text x="32" y="-215" font-size="24" text-anchor="middle" fill="white"${fit}>${escapeHtml(name)}</text></svg>`;
+    }
+
+    // Diagram IDs are local to a scenario. Compare the same directed slots
+    // only when their location, active arms and actual headings also match.
+    function comparison(before, after, time) {
+        if (!before || !after) return { error: 'ไม่มีเลขวงนี้ในชุด' + (before ? 'หลัง' : 'ก่อน') };
+        if (before.id !== after.id) return { error: 'เลขวงไม่ตรงกัน' };
+        if (!L.latLng(before.point).equals(after.point)) return { error: 'เลขวงตรงกันแต่พิกัดต่างกัน' };
+        const legs = arms(before);
+        if (before.geometry !== after.geometry || before.missing !== after.missing ||
+            !validAngles(before) || !validAngles(after) || legs.some(i => headingOf(before, i) !== headingOf(after, i))) {
+            return { error: 'รูปถนน ขาที่เปิด หรือทิศทางของขาไม่ตรงกัน' };
+        }
+        const signed = new Intl.NumberFormat('en-US', { signDisplay: 'exceptZero', maximumFractionDigits: 1 });
+        const changes = new Map();
+        for (const from of legs) {
+            for (const { to, index } of destinations(before, from)) {
+                const excluded = [before, after].map(d => !!d.excluded?.includes(index));
+                const values = [before, after].map((d, i) => excluded[i] ? undefined : d.counts[index][time]);
+                const row = { values, excluded, direction: codes[from] + ' → ' + codes[to],
+                    name: armName(before, from) + ' → ' + (from === to ? 'กลับรถ' : armName(before, to)) };
+                if (values.every(Number.isFinite)) {
+                    const diff = values[1] - values[0];
+                    row.delta = diff;
+                    row.change = signed.format(diff);
+                    row.color = diff > 0 ? '#b33e12' : diff < 0 ? '#145db2' : navy;
+                    // A zero denominator has no percentage, even for 0 → 0.
+                    row.percent = '–';
+                    if (values[0]) {
+                        const pct = diff * 100 / values[0];
+                        row.percent = (diff && Math.abs(pct) < .05
+                            ? pct.toLocaleString('en-US', { signDisplay: 'exceptZero', maximumFractionDigits: 4 })
+                            : signed.format(pct)) + '%';
+                    }
+                }
+                changes.set(index, row);
+            }
+        }
+        function draw(data, column) {
+            const isChange = column === 2;
+            return diagram({ ...data, period: isChange ? 'both' : time, extra: 'none' }, -1, (_, values, index) => {
+                const row = changes.get(index);
+                if (!row) return null;
+                if (!isChange) {
+                    const value = row.values[column];
+                    return Number.isFinite(value) ? [[value.toLocaleString('en-US')]] : null;
+                }
+                if (row.delta == null) return null;
+                return [row.change, row.percent].map(value => ['<tspan fill="' + row.color + '">' + value + '</tspan>']);
+            });
+        }
+        return { rows: [...changes.values()], charts: [draw(before, 0), draw(after, 1), draw(after, 2)] };
     }
 
     // Both markers use the same geographical point. Only the icon's pixel
@@ -5484,7 +6214,163 @@ const tmc = (() => {
     const sizer = getEl('tmc-sizer'), sizeControl = getEl('tmc-scale');
     let sizingId = null;
 
+    // Alignment changes icon offsets only. All positions below are map pixels,
+    // never the geographical coordinates of the surveyed intersection.
+    const alignPanel = getEl('align-panel'), alignItems = getEl('align-items');
+    const alignMode = getEl('align-mode'), alignSize = getEl('align-size'), alignNote = getEl('align-note');
+    const selected = new Set();
+    const guides = [getEl('align-guide-x'), getEl('align-guide-y')];
+    const chosen = () => [...selected].map(id => records.get(id)).filter(Boolean);
+    const unlocked = () => chosen().filter(r => !r.data.layoutLocked);
+    const centerOf = (data, offset = data.offset) => map.latLngToContainerPoint(data.point).add(offset);
+
+    function endAlign() {
+        for (const record of chosen()) record.bubble.getElement()?.classList.remove('align-selected');
+        selected.clear();
+        alignPanel.hidden = true;
+        alignItems.replaceChildren();
+        guides.forEach(line => { line.hidden = true; });
+    }
+    function refreshAlign(message) {
+        const movable = unlocked(), locked = selected.size - movable.length;
+        for (const button of alignItems.children) {
+            const id = Number(button.value), { data, bubble } = records.get(id);
+            button.setAttribute('aria-pressed', String(selected.has(id)));
+            button.textContent = number(id) + (data.layoutLocked ? ' · ล็อก' : '');
+            bubble.getElement()?.classList.toggle('align-selected', selected.has(id));
+        }
+        getEl('align-count').textContent = 'เลือก ' + selected.size + '/' + records.size + ' วง';
+        getEl('align-all').textContent = selected.size === records.size ? 'เลิกเลือก' : 'เลือกทั้งหมด';
+        getEl('align-lock').disabled = getEl('align-equal').disabled = alignSize.disabled = !movable.length;
+        getEl('align-unlock').disabled = !locked;
+        const distribute = alignMode.value.startsWith('space');
+        getEl('align-apply').disabled = movable.length < (distribute ? 3 : 2);
+        const hint = distribute ? 'เลือกอย่างน้อย 3 วง คงวงริมทั้งสองไว้' : 'แตะวงหรือเลขเพื่อเลือก จัดตามวงแรกที่เลือก';
+        alignNote.textContent = message || hint + (locked ? ' · ข้ามวงที่ล็อก ' + locked + ' วง' : '');
+    }
+    function selectCircle(id) {
+        if (!selected.delete(id)) {
+            if (!unlocked().length) alignSize.value = records.get(id).data.size;
+            selected.add(id);
+        }
+        refreshAlign();
+    }
+    function openAlign() {
+        endSizing();
+        endAlign();
+        if (study.busy || !records.size) return;
+        for (const { data } of records.values()) {
+            const button = L.DomUtil.create('button', '', alignItems);
+            button.type = 'button';
+            button.value = data.id;
+            button.title = title(data);
+            button.onclick = () => selectCircle(data.id);
+        }
+        alignSize.value = records.values().next().value.data.size;
+        alignPanel.hidden = false;
+        refreshAlign();
+    }
+    getEl('tmc-align').onclick = () => { showBubbles(); openAlign(); };
+    getEl('frame-align').onclick = () => alignPanel.hidden ? openAlign() : endAlign();
+    getEl('align-done').onclick = endAlign;
+    alignMode.onchange = () => refreshAlign();
+    getEl('align-all').onclick = () => {
+        if (selected.size === records.size) selected.clear();
+        else for (const id of records.keys()) selected.add(id);
+        refreshAlign();
+    };
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && !alignPanel.hidden) endAlign(); });
+    function finishAlign(message) {
+        refreshAlign(message);
+        scheduleReportCheck();
+        if (!exportLayout) commitSize();
+    }
+    function lockSelected(lock) {
+        for (const { data, bubble } of chosen()) {
+            if (lock) data.layoutLocked = true;
+            else delete data.layoutLocked;
+            bubble.options.draggable = !lock;
+            bubble.setIcon(bubbleIcon(data));
+            if (lock) bubble.dragging?.disable();
+            else bubble.dragging?.enable();
+        }
+        if (!exportLayout) refreshList();
+        finishAlign(lock ? 'ล็อกตำแหน่งและขนาดแล้ว ข้อมูลจราจรยังแก้ไขได้' : 'ปลดล็อกแล้ว');
+    }
+    getEl('align-lock').onclick = () => lockSelected(true);
+    getEl('align-unlock').onclick = () => lockSelected(false);
+    getEl('align-equal').onclick = () => {
+        if (!alignSize.reportValidity()) return;
+        const size = alignSize.valueAsNumber;
+        for (const record of unlocked()) {
+            applySize(record, size);
+            record.data.positionLocked = true;
+        }
+        finishAlign('ปรับ ' + unlocked().length + ' วงเป็น ' + size + ' px แล้ว');
+    };
+    getEl('align-apply').onclick = () => {
+        const mode = alignMode.value, distribute = mode.startsWith('space');
+        const axis = ['y', 'top', 'bottom', 'space-y'].includes(mode) ? 'y' : 'x';
+        const edge = ['top', 'left'].includes(mode) ? -1 : ['right', 'bottom'].includes(mode) ? 1 : 0;
+        const items = unlocked().map(record => ({ record, center: centerOf(record.data)[axis], size: record.data.size }));
+        if (items.length < (distribute ? 3 : 2)) return;
+        let gap = 0;
+        if (distribute) {
+            items.sort((a, b) => a.center - b.center);
+            const first = items[0], last = items.at(-1);
+            gap = (last.center - first.center + (first.size + last.size) / 2 -
+                items.reduce((sum, item) => sum + item.size, 0)) / (items.length - 1);
+            if (gap < 0) return refreshAlign('พื้นที่ไม่พอ ลากวงริมออกห่างกันหรือย่อวงก่อน');
+        }
+        let start = items[0].center - items[0].size / 2;
+        const target = items[0].center + edge * items[0].size / 2;
+        // Validate the whole group before moving any circle.
+        for (const item of items) {
+            const data = item.record.data;
+            const next = distribute ? start + item.size / 2 : target - edge * item.size / 2;
+            const offset = data.offset.slice();
+            offset[axis === 'x' ? 0 : 1] += Math.round(next - item.center);
+            item.offset = keepClear(data, offset);
+            if (item.offset.some((v, i) => v !== offset[i])) {
+                return refreshAlign('วง ' + number(data.id) + ' จะบังจุดสำรวจ ลากให้ห่างแล้วลองใหม่');
+            }
+            start += gap + item.size;
+        }
+        for (const { record, size, offset } of items) {
+            applySize(record, size, offset);
+            record.data.positionLocked = true;
+        }
+        finishAlign('จัด ' + items.length + ' วงแล้ว · ' + alignMode.selectedOptions[0].textContent);
+    };
+    function snapOffset(data, offset) {
+        if (alignPanel.hidden || !getEl('align-snap').checked) return offset;
+        const p = centerOf(data, offset), result = offset.slice();
+        const bounds = map.getContainer().getBoundingClientRect();
+        const area = exportLayout ? exportArea() : bounds;
+        const neighbors = [...records.values()].filter(r => r.data !== data).map(({ data }) =>
+            ({ center: centerOf(data), radius: data.size / 2 }));
+        for (const [i, axis] of ['x', 'y'].entries()) {
+            const prop = i ? 'top' : 'left';
+            let best = 7, line;
+            const consider = (pos, edge = 0) => {
+                const delta = pos - p[axis] - edge * data.size / 2;
+                if (Math.abs(delta) < Math.abs(best)) { best = delta; line = pos; }
+            };
+            consider(area[prop] - bounds[prop] + (i ? area.height : area.width) / 2);
+            for (const { center, radius } of neighbors) {
+                for (const edge of [0, -1, 1]) consider(center[axis] + edge * radius, edge);
+            }
+            guides[i].hidden = line == null;
+            if (line != null) {
+                result[i] += Math.round(best);
+                guides[i].style[prop] = (bounds[prop] + line) + 'px';
+            }
+        }
+        return result;
+    }
+
     function applySize(record, size, offset = record.data.offset) {
+        if (record.data.layoutLocked) return;
         scheduleReportCheck();
         const { data, bubble, target } = record;
         data.size = size;
@@ -5507,6 +6393,11 @@ const tmc = (() => {
         sizingId = null;
     }
     function openSizing(data) {
+        endAlign();
+        if (data?.layoutLocked || !data && ![...records.values()].some(r => !r.data.layoutLocked)) {
+            showToast('วงถูกล็อกอยู่ · ปลดล็อกในเมนูจัดแนววงก่อนปรับขนาด');
+            return;
+        }
         sizingId = data?.id ?? null;
         getEl('tmc-modes').hidden = !!data;
         sizeMode(false);
@@ -5550,7 +6441,10 @@ const tmc = (() => {
     }
     getEl('tmc-size-close').onclick = endSizing;
     map.on('click', endSizing);
-    controlsContainer.addEventListener('click', endSizing, true);
+    controlsContainer.addEventListener('click', event => {
+        endSizing();
+        if (!event.target.closest('#align-panel, #frame-align')) endAlign();
+    }, true);
     document.addEventListener('keydown', e => { if (e.key === 'Escape') endSizing(); });
 
     function resizeHandle(data, content) {
@@ -5604,7 +6498,7 @@ const tmc = (() => {
         const content = L.DomUtil.create('div', 'tmc-art');
         content.innerHTML = diagram(data);
         resizeHandle(data, content);
-        return L.divIcon({ className: 'tmc-bubble', html: content,
+        return L.divIcon({ className: data.layoutLocked ? 'tmc-bubble tmc-locked' : 'tmc-bubble', html: content,
             iconSize: [size, size * 478 / 452], iconAnchor: iconAnchor(data) });
     }
 
@@ -5622,7 +6516,7 @@ const tmc = (() => {
             icon: L.divIcon({ className: 'tmc-leader', iconSize: [0, 0], html: leader(data, data.offset) })
         }).addTo(layers);
         const bubble = L.marker(data.point, {
-            pane: 'tmcPane', draggable: true, icon: bubbleIcon(data), title: 'แก้ไข ' + title(data), riseOnHover: true
+            pane: 'tmcPane', draggable: !data.layoutLocked, icon: bubbleIcon(data), title: 'แก้ไข ' + title(data), riseOnHover: true
         }).addTo(layers);
         const group = { data, target, bubble };
         records.set(data.id, group);
@@ -5631,9 +6525,16 @@ const tmc = (() => {
             return [data.offset[0] + delta.x, data.offset[1] + delta.y];
         }
         bubble.on('dragstart', endSizing);
-        bubble.on('drag', () => { target.getElement().innerHTML = leader(data, movedOffset()); });
+        bubble.on('drag', () => {
+            const offset = movedOffset(), snapped = snapOffset(data, offset);
+            const icon = bubble.getElement(), anchor = iconAnchor(data);
+            icon.style.marginLeft = (snapped[0] - offset[0] - anchor[0]) + 'px';
+            icon.style.marginTop = (snapped[1] - offset[1] - anchor[1]) + 'px';
+            target.getElement().innerHTML = leader(data, snapped);
+        });
         bubble.on('dragend', () => {
-            data.offset = keepClear(data, movedOffset());
+            data.offset = keepClear(data, snapOffset(data, movedOffset()));
+            guides.forEach(line => { line.hidden = true; });
             data.positionLocked = true;
             // Replacing the icon here resets Leaflet's drag flag and opens the editor on drop.
             const anchor = iconAnchor(data);
@@ -5649,6 +6550,7 @@ const tmc = (() => {
         });
         bubble.on('click', event => {
             endSizing();
+            if (!alignPanel.hidden) return selectCircle(data.id);
             if (!placement && !quickPinActive && !activeDrawHandler && !isAddingText &&
                 !routingActive() && exportPanel.classList.contains('hidden')) {
                 const target = movementTarget(event.originalEvent, data);
@@ -5668,7 +6570,7 @@ const tmc = (() => {
 
     // Table exchange uses stable arm IDs, independent of the drawing rotation.
     const header = ['id', 'name', 'lat', 'lng', 'from', 'to', ...countKeys, 'geometry', 'missing',
-        'bearing', 'lanes', 'rotation', 'style', 'size', 'period', 'extra'];
+        'bearing', 'lanes', 'rotation', 'style', 'size', 'period', 'extra', 'excluded'];
     const feedback = getEl('tmc-feedback');
     const source = getEl('tmc-source');
     function tableRows() {
@@ -5678,23 +6580,45 @@ const tmc = (() => {
                 for (const { to, index } of destinations(d, i)) {
                     result.push([d.id, d.name, d.point.lat, d.point.lng, codes[i], codes[to],
                         ...countKeys.map(key => d.counts[index][key] ?? ''), d.geometry, codes[d.missing] ?? '',
-                        d.geometry === 'segment' ? '' : d.angles[i] ?? '', visibleLanes(d, i).join(' '), d.angle, d.style, d.size, d.period, d.extra]);
+                        d.geometry === 'segment' ? '' : d.angles[i] ?? '', visibleLanes(d, i).join(' '), d.angle, d.style, d.size, d.period, d.extra,
+                        Number(isExcluded(d, index))]);
                 }
             }
         }
         return result;
     }
-    function readTable(text) {
+    // Compare canonical values, so a numeric zero is distinct from a blank
+    // and a repeated diagram setting is counted once, not once per movement.
+    function tableSetting(d, key, leg) {
+        if (!d) return;
+        if (key === 'lat' || key === 'lng') return d.point[key];
+        if (key === 'rotation') return d.angle;
+        if (key === 'missing') return codes[d.missing];
+        if (key === 'bearing') return d.angles[leg];
+        if (key === 'lanes') return d.lanes[leg].join(' ');
+        return d[key];
+    }
+    function readTable(text, clearBlanks) {
         const first = text.split(/\r?\n/, 1)[0];
         const [columns, ...rows] = parseCsv(text, first.includes('\t') ? '\t' : first.includes(';') ? ';' : ',');
         const names = columns?.map(c => c.trim().toLowerCase()) ?? [];
         const has = k => names.includes(k.toLowerCase());
-        if (!rows.length || !['id', 'from', 'to'].every(has) || !countKeys.some(has) ||
+        if (!rows.length || !['id', 'from', 'to'].every(has) || !(countKeys.some(has) || has('excluded')) ||
             names.length !== new Set(names).size || names.some(k => !header.some(h => h.toLowerCase() === k))) {
-            throw Error('ตรวจหัวตารางตามแม่แบบ ต้องมี id, from, to และคอลัมน์ปริมาณอย่างน้อยหนึ่งคอลัมน์');
+            throw Error('ตรวจหัวตารางตามแม่แบบ ต้องมี id, from, to และคอลัมน์ปริมาณหรือ excluded อย่างน้อยหนึ่งคอลัมน์');
         }
         if (rows.length > 18000) throw Error('นำเข้าได้สูงสุด 18,000 แถวต่อครั้ง');
         const pending = new Map(), seen = new Set(), settings = new Map();
+        const changes = [], affected = new Set(), totals = { add: 0, change: 0, clear: 0, keep: 0 };
+        function compare(id, direction, key, before, after, blank) {
+            if (before == null || before === '') before = null;
+            if (after == null || after === '') after = null;
+            if (before === after && (!blank || before == null || clearBlanks)) return;
+            const kind = before === after ? 'keep' : before == null ? 'add' : after == null ? 'clear' : 'change';
+            changes.push({ id, direction, key, before, after, kind });
+            totals[kind]++;
+            if (kind !== 'keep') affected.add(id);
+        }
         rows.forEach((row, r) => {
             const fail = message => { throw Error('แถว ' + (r + 2) + ' · ' + message); };
             if (row.length !== names.length) fail('จำนวนคอลัมน์ไม่ตรงกับหัวตาราง');
@@ -5713,7 +6637,7 @@ const tmc = (() => {
                 const value = get(k);
                 if (settings.has(token) && settings.get(token) !== value) fail(k + ' ไม่ตรงกับแถวก่อนหน้า');
                 settings.set(token, value);
-                return value;
+                return value === '' && !clearBlanks ? fallback : value;
             };
             if (!pending.has(id)) {
                 const point = previous?.point ?? {};
@@ -5723,7 +6647,8 @@ const tmc = (() => {
             }
             const d = pending.get(id);
             for (const k of ['lat', 'lng']) config(k);
-            d.name = config('name', d.name).replace(/^'(?=[=+\-@])/, '');
+            d.name = config('name', d.name);
+            if (get('name')) d.name = d.name.replace(/^'(?=[=+\-@])/, '');
             if (d.name.length > 48) fail('ชื่อเกิน 48 ตัวอักษร');
             for (const [k, options] of Object.entries({ geometry: Object.keys(bearings), style: ['single', 'double'],
                 period: Object.keys(periods), extra: Object.keys(extras) })) {
@@ -5737,22 +6662,38 @@ const tmc = (() => {
             if (!destinations(d, from).some(move => move.to === to)) fail('ช่วงถนนมีเฉพาะรถทางตรง N ไป S หรือ S ไป N');
             d.angle = Number(config('rotation', d.angle));
             d.size = Number(config('size', d.size) || d.size);
+            if (previous?.layoutLocked && d.size !== previous.size) fail('ปลดล็อกวง ' + number(id) + ' ก่อนเปลี่ยนขนาด');
             if (!Number.isInteger(d.angle) || Math.abs(d.angle) > angleLimit(d.geometry) || !Number.isInteger(d.size) || d.size < 120 || d.size > 720) fail('ตรวจมุมหรือขนาด');
             const scope = id + '/' + from;
-            const degrees = config('bearing', d.angles[from] ?? '', scope);
-            d.angles[from] = degrees === '' ? null : +degrees;
-            if (degrees !== '' && (!Number.isInteger(+degrees) || +degrees < 0 || +degrees >= 360)) fail('มุมขา 0–359°');
-            if (d.geometry === 'segment' && degrees !== '' && +degrees !== bearings.segment[from]) fail('ช่วงถนนใช้มุมขา 0° และ 180° ปรับแนวถนนด้วย rotation');
-            const lane = config('lanes', visibleLanes(d, from).join(' '), scope);
-            d.lanes[from] = lane ? lane.split(/\s+/) : [];
-            if (d.lanes[from].length > 6 || d.lanes[from].some(k => !Object.hasOwn(laneTypes, k))) fail('ตรวจทิศทางช่องจราจร');
-            if (d.geometry === 'segment' && d.lanes[from].some(k => k !== 'S')) fail('ช่วงถนนใช้ช่องจราจรตรง (S) เท่านั้น');
-            const values = d.counts[slot(from, to)] ??= {};
+            const degrees = config('bearing', null, scope);
+            if (degrees != null) {
+                d.angles[from] = degrees === '' ? null : +degrees;
+                if (degrees !== '' && (!Number.isInteger(+degrees) || +degrees < 0 || +degrees >= 360)) fail('มุมขา 0–359°');
+                if (d.geometry === 'segment' && degrees !== '' && +degrees !== bearings.segment[from]) fail('ช่วงถนนใช้มุมขา 0° และ 180° ปรับแนวถนนด้วย rotation');
+            }
+            const lane = config('lanes', null, scope);
+            if (lane != null) {
+                d.lanes[from] = lane ? lane.split(/\s+/) : [];
+                if (d.lanes[from].length > 6 || d.lanes[from].some(k => !Object.hasOwn(laneTypes, k))) fail('ตรวจทิศทางช่องจราจร');
+                if (d.geometry === 'segment' && d.lanes[from].some(k => k !== 'S')) fail('ช่วงถนนใช้ช่องจราจรตรง (S) เท่านั้น');
+            }
+            const index = slot(from, to);
+            if (has('excluded')) {
+                const raw = get('excluded'), old = isExcluded(d, index);
+                if (raw !== '' && raw !== '0' && raw !== '1') fail('excluded ต้องเป็น 0, 1 หรือเว้นว่าง');
+                if (raw || clearBlanks) setExcluded(d, index, raw === '1');
+                const label = flag => flag ? 'ไม่มี/ห้าม' : 'นับปกติ';
+                if (raw || old) compare(id, codes[from] + ' → ' + codes[to], 'excluded',
+                    label(old), label(isExcluded(d, index)), !raw);
+            }
+            const values = d.counts[index] ??= {};
             for (const k of countKeys.filter(has)) {
-                const raw = get(k);
-                if (!raw) delete values[k];
-                else if (/^(?:\d{1,6}|\d{1,3},\d{3})$/.test(raw)) values[k] = Number(raw.replace(',', ''));
+                const raw = get(k), old = values[k];
+                if (!raw) {
+                    if (clearBlanks) delete values[k];
+                } else if (/^(?:\d{1,6}|\d{1,3},\d{3})$/.test(raw)) values[k] = Number(raw.replace(',', ''));
                 else fail(k + ' ต้องเป็นจำนวนเต็ม 0–999999 หรือช่องว่าง');
+                compare(id, codes[from] + ' → ' + codes[to], k, old, values[k], !raw);
             }
         });
         for (const d of pending.values()) {
@@ -5770,14 +6711,142 @@ const tmc = (() => {
                 throw Error('วง ' + d.id + ' ไม่มีข้อมูลในช่วงเวลาหรือชุดรถที่เลือก ตรวจ period และ extra');
             }
         }
-        return pending;
+        for (const [token, raw] of settings) {
+            const parts = token.split('/'), key = parts.pop(), id = Number(parts[0]);
+            const leg = parts.length === 2 ? Number(parts[1]) : null;
+            if (!raw && !['name', 'missing', 'bearing', 'lanes', 'rotation'].includes(key)) continue;
+            compare(id, codes[leg], key, tableSetting(records.get(id)?.data, key, leg),
+                tableSetting(pending.get(id), key, leg), !raw);
+        }
+        const added = [...affected].filter(id => !records.has(id)).length;
+        return { pending, changes, affected, added, totals };
     }
 
+    const importReview = getEl('tmc-import-review');
+    const settingLabels = { name: 'ชื่อจุด', lat: 'ละติจูด', lng: 'ลองจิจูด', geometry: 'รูปถนน',
+        missing: 'ขาที่ขาด', bearing: 'มุมขา', lanes: 'ช่องจราจร', rotation: 'มุมหมุน', style: 'แนวถนน',
+        size: 'ขนาดวง', period: 'ช่วงเวลา', extra: 'ปริมาณต่อท้าย', excluded: 'สถานะทิศทาง' };
+    const changeLabels = { add: 'เพิ่ม', change: 'เปลี่ยน', clear: 'ล้าง', keep: 'คงเดิม' };
+    function fieldLabel(key) {
+        if (settingLabels[key]) return settingLabels[key];
+        const time = periods[key.slice(0, 2)];
+        if (key.length === 2) return time;
+        return [time, key.includes('project') ? extras.project : extras.construction, key.endsWith('In') ? '+เข้า' : '+ออก'].join(' ');
+    }
+
+    function restrictedVolumes(data, displayedOnly = false) {
+        if (!data.excluded?.length) return [];
+        const columns = displayedOnly ? times(data).flatMap(time => keys(time, data.extra)) : countKeys;
+        const conflicts = [];
+        for (const from of arms(data)) for (const { to, index } of destinations(data, from)) {
+            if (!isExcluded(data, index)) continue;
+            for (const key of columns) {
+                const value = data.counts[index]?.[key];
+                if (!(value > 0)) continue;
+                const detail = codes[from] + ' → ' + codes[to] + ' · ' + fieldLabel(key) + ' ' + value + ' คัน/ชม.';
+                conflicts.push({ from, to, key, value, detail });
+            }
+        }
+        return conflicts;
+    }
+
+    function reviewTable(text, scenario) {
+        const list = getEl('tmc-import-list'), body = list.querySelector('tbody');
+        const summary = getEl('tmc-import-summary'), error = getEl('tmc-import-error');
+        const clear = getEl('tmc-import-clear'), apply = getEl('tmc-import-apply');
+        const prev = getEl('tmc-import-prev'), next = getEl('tmc-import-next');
+        const pageSize = 40;
+        let plan, page;
+        // Keep the DOM small even for a complete 18,000-row workbook.
+        function renderPage() {
+            const changes = plan?.changes ?? [];
+            const pages = Math.ceil(changes.length / pageSize);
+            getEl('tmc-import-pages').hidden = pages <= 1;
+            getEl('tmc-import-page').textContent = (page + 1) + ' / ' + pages;
+            prev.disabled = page === 0;
+            next.disabled = page + 1 >= pages;
+            list.hidden = !changes.length;
+            body.replaceChildren();
+            for (const { id, direction, key, before, after, kind } of changes.slice(page * pageSize, (page + 1) * pageSize)) {
+                const row = body.insertRow();
+                row.dataset.kind = kind;
+                const name = L.DomUtil.create('th', '', row);
+                name.scope = 'row';
+                const caption = records.get(id)?.data.name || plan.pending.get(id).name;
+                name.textContent = [number(id), caption, records.has(id) ? '' : 'จุดใหม่'].filter(Boolean).join(' · ');
+                if (direction) L.DomUtil.create('small', '', name).textContent = direction;
+                const field = row.insertCell();
+                field.textContent = fieldLabel(key);
+                field.title = key;
+                row.insertCell().textContent = before ?? 'ว่าง';
+                const result = row.insertCell();
+                result.textContent = after ?? 'ว่าง';
+                L.DomUtil.create('small', '', result).textContent = changeLabels[kind];
+            }
+            list.scrollTop = 0;
+        }
+        function refresh() {
+            page = 0;
+            plan = null;
+            error.textContent = summary.textContent = '';
+            try {
+                plan = readTable(text, clear.checked);
+                const { affected, added, totals } = plan;
+                summary.textContent = !plan.changes.length ? 'ข้อมูลตรงกันทุกช่อง' :
+                    'จุดใหม่ ' + added + ' · อัปเดต ' + (affected.size - added) + ' จุด · รวม ' + (totals.add + totals.change + totals.clear) + ' ช่อง';
+                for (const [key, label] of Object.entries(changeLabels)) {
+                    if (totals[key]) L.DomUtil.create('span', '', summary).textContent = label + ' ' + totals[key];
+                }
+                const conflicts = [...plan.pending.values()].reduce((sum, d) => sum + restrictedVolumes(d).length, 0);
+                if (conflicts) L.DomUtil.create('span', '', summary).textContent =
+                    'มีปริมาณในทิศห้าม ' + conflicts + ' ช่อง · เก็บค่าไว้แต่ไม่นับ';
+            } catch (err) {
+                // A layout change can require clearing an old bearing or missing arm.
+                // Ordinary invalid files still report the row directly in the panel.
+                if (!importReview.open) {
+                    try { readTable(text, true); } catch { throw err; }
+                }
+                error.textContent = err.message;
+            }
+            apply.disabled = !plan?.affected.size;
+            renderPage();
+        }
+        getEl('tmc-import-case').textContent = 'สถานการณ์ · ' + scenario;
+        getEl('tmc-import-keep').checked = true;
+        refresh();
+        prev.onclick = () => { page--; renderPage(); };
+        next.onclick = () => { page++; renderPage(); };
+        importReview.onchange = refresh;
+        importReview.returnValue = 'cancel';
+        importReview.showModal();
+        return new Promise(resolve => {
+            importReview.addEventListener('close', () => {
+                prev.onclick = next.onclick = importReview.onchange = null;
+                body.replaceChildren();
+                resolve(importReview.returnValue === 'apply' && !apply.disabled ? plan : null);
+            }, { once: true });
+        });
+    }
+
+    // A file reader may finish after the user switches scenarios or pastes
+    // a different table. Only the current request may publish its result.
+    let tableRevision = 0;
+    function resetTable() {
+        tableRevision++;
+        source.value = feedback.textContent = '';
+        if (importReview.open) importReview.close('cancel');
+    }
+    source.oninput = () => { tableRevision++; feedback.textContent = ''; };
     async function tableAction(action) {
+        const revision = ++tableRevision;
+        const current = () => revision === tableRevision;
         feedback.textContent = 'กำลังเตรียมตาราง…';
         feedback.classList.remove('invalid');
-        try { feedback.textContent = await action(); }
-        catch (err) {
+        try {
+            const message = await action(current);
+            if (current()) feedback.textContent = message;
+        } catch (err) {
+            if (!current()) return;
             feedback.classList.add('invalid');
             feedback.textContent = err.message;
         }
@@ -5793,14 +6862,15 @@ const tmc = (() => {
         sheet.columns.forEach((col, i) => { col.width = i === 1 ? 30 : Math.max(13, header[i].length + 4); });
         sheet.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
         sheet.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF164E81' } };
-        sheet.autoFilter = 'A1:Y1';
+        sheet.autoFilter = 'A1:Z1';
         const help = book.addWorksheet('วิธีกรอก');
         help.columns = [{ width: 28 }, { width: 95 }];
         help.addRows([
             ['TMC', 'กรอกในแผ่นงานแรก หนึ่งแถวต่อคู่ขาเข้าและขาออก ใช้เลขวงเดียวกันสำหรับแยกเดียวกัน'],
             ['id, name, lat, lng', 'เลขวง ชื่อ ละติจูด ลองจิจูด ข้อมูลแยกเดียวกันต้องตรงกันทุกแถว'],
             ['from, to', 'ขาต้นทางและปลายทาง N E S W A B ขาเดียวกันคือกลับรถ'],
-            ['am, pm', 'ปริมาณเช้าและเย็น คัน/ชม. 0 คือนับได้ศูนย์ ช่องว่างล้างค่า'],
+            ['excluded', '1 = ไม่มีทิศนี้หรือห้ามเลี้ยวทุกช่วงเวลา เก็บค่าไว้โดยไม่นับ / 0 = นับปกติ ช่องว่างคงสถานะเดิมหากไม่ได้เลือกล้างค่า'],
+            ['am, pm', 'ปริมาณเช้าและเย็น คัน/ชม. 0 คือนับได้ศูนย์ ช่องว่างคงค่าเดิม เลือกล้างค่าได้ก่อนยืนยัน'],
             ['project / construction', 'ปริมาณรถโครงการหรือรถก่อสร้าง แยก In เข้า และ Out ออก'],
             ['geometry', 'standard, y, skew, five, six, round, uturn, segment'],
             ['segment', 'ช่วงถนน N ไป S หรือ S ไป N เท่านั้น ช่องตรง S ใช้ rotation เพื่อปรับแนวถนน'],
@@ -5821,40 +6891,49 @@ const tmc = (() => {
         event.target.value = '';
         if (!file) return;
         source.value = '';
-        tableAction(async () => {
+        tableAction(async current => {
             if (file.size > 5 * 1024 * 1024) throw Error('ไฟล์ใหญ่เกิน 5 MB');
+            let text;
             if (/\.xlsx$/i.test(file.name)) {
                 const book = await workbook();
                 await book.xlsx.load(await file.arrayBuffer());
                 const sheet = book.worksheets[0];
-                if (!sheet || sheet.rowCount > 18001 || sheet.columnCount > 60) throw Error('ตรวจขนาดแผ่นงานแรก');
+                // ExcelJS scans the rows to compute columnCount. Read it only once per sheet.
+                const columns = sheet?.columnCount;
+                if (!sheet || sheet.rowCount > 18001 || columns > 60) throw Error('ตรวจขนาดแผ่นงานแรก');
                 const rows = [];
                 sheet.eachRow(row => {
                     const cells = [];
-                    for (let i = 1; i <= sheet.columnCount; i++) {
+                    for (let i = 1; i <= columns; i++) {
                         const cell = row.getCell(i);
                         if (cell.formula && cell.result == null) throw Error('บันทึกผลสูตรก่อนนำเข้า ' + cell.address);
                         cells.push(csvCell(cell.formula ? cell.result : cell.text));
                     }
                     rows.push(cells.join(','));
                 });
-                source.value = rows.join('\n');
-            } else source.value = await file.text();
-            return 'อ่านไฟล์แล้ว ตรวจตารางและกดนำเข้า';
+                text = rows.join('\n');
+            } else text = await file.text();
+            if (current()) source.value = text;
+            return 'อ่านไฟล์แล้ว กดตรวจตารางก่อนนำเข้า';
         });
     };
-    getEl('tmc-import').onclick = () => tableAction(() => {
-        const pending = readTable(source.value);
-        const edits = [...pending.keys()].filter(id => records.has(id)).length;
-        if (edits && !confirm('อัปเดต ' + edits + ' แยกตาม ID ในสถานการณ์นี้ รวมถึงการล้างค่าจากช่องว่าง?')) return 'ยกเลิกแล้ว';
+    getEl('tmc-import').onclick = () => tableAction(async current => {
+        const text = source.value, scenario = getEl('case-select').value;
+        const plan = await reviewTable(text, scenario);
+        if (!plan) return 'ยกเลิกแล้ว';
+        if (!current() || scenario !== getEl('case-select').value || text !== source.value) {
+            throw Error('สถานการณ์หรือตารางเปลี่ยนไป กรุณาตรวจอีกครั้ง');
+        }
+        const { pending, affected, added } = plan;
         const merged = new Map([...records].map(([id, record]) => [id, record.data]));
-        for (const [id, d] of pending) merged.set(id, d);
+        for (const id of affected) merged.set(id, pending.get(id));
+        recordHistory();
         tmc.restore([...merged.values()], links);
         hiddenLayers.delete('tmc');
         updateLegend();
         recordHistory();
         autosaveNow();
-        return 'นำเข้าแล้ว ' + pending.size + ' แยก · อัปเดต ' + edits + ' แยก';
+        return 'นำเข้าแล้ว ' + affected.size + ' จุด · จุดใหม่ ' + added + ' · อัปเดต ' + (affected.size - added);
     });
     function showBubbles() {
         closeSurveyTools();
@@ -5913,8 +6992,8 @@ const tmc = (() => {
         arrangeSurvey(false, true);
     };
 
-    // A connection is directed. Each side must have explicit counts for
-    // every possible movement, including zeroes for prohibited turns.
+    // Each applicable movement needs a count. Explicitly excluded movements
+    // require no placeholder zero, and never contribute to either endpoint.
     let links = [];
     const endpoint = ([id, i]) => {
         const d = records.get(id)?.data;
@@ -5927,7 +7006,9 @@ const tmc = (() => {
         const missing = [];
         for (const { to: other } of destinations(data, leg)) {
             const [from, to] = outgoing ? [other, leg] : [leg, other];
-            const value = data.counts[slot(from, to)][time];
+            const index = slot(from, to);
+            if (isExcluded(data, index)) continue;
+            const value = data.counts[index][time];
             if (value == null) missing.push({ from, to, time });
             else { sum += value; filled++; }
         }
@@ -5936,9 +7017,24 @@ const tmc = (() => {
     function missingBase(data) {
         return arms(data).flatMap(leg => times(data).flatMap(time => legTotals(data, leg, false, time).missing));
     }
-    function armTotal([id, leg], outgoing, time) {
-        const { sum, missing } = legTotals(records.get(id).data, leg, outgoing, time);
-        return missing.length ? null : sum;
+    function balance(pair, time) {
+        const read = ([id, leg], outgoing) => {
+            const data = records.get(id)?.data;
+            if (!data || !arms(data).includes(leg)) return { reason: 'ไม่พบขา' };
+            const { sum, filled, missing } = legTotals(data, leg, outgoing, time);
+            if (missing.length) return { reason: 'ข้อมูลไม่ครบ' };
+            return filled ? { value: sum } : { reason: 'ไม่มีทิศที่นับ' };
+        };
+        const out = read(pair.out, true), input = read(pair.in, false);
+        const left = out.value, right = input.value;
+        const reason = [...new Set([out.reason, input.reason].filter(Boolean))].join(' · ');
+        const diff = reason ? null : right - left;
+        const state = reason ? 'unknown' : Math.abs(diff) > pair.limit ? 'excess' : 'ok';
+        const status = reason || (state === 'excess' ? 'เกินเกณฑ์' : 'ในเกณฑ์');
+        const arrow = (left ?? '–') + ' → ' + (right ?? '–');
+        const delta = diff == null ? '' : (diff > 0 ? '+' : '') + diff;
+        const text = reason ? reason + ' (' + arrow + ')' : arrow + ' · ต่าง ' + delta + ' · ' + status;
+        return { left, right, diff, delta, state, status, text };
     }
     function refreshBalance() {
         const options = [...records.values()].flatMap(({ data }) => arms(data).map(i => [data.id, i]));
@@ -5950,26 +7046,18 @@ const tmc = (() => {
             else if (side === 'in') select.selectedIndex = options.findIndex(key => key[0] !== options[0][0]);
         }
         getEl('balance-error').textContent = '';
+        getEl('balance-map').disabled = !links.length;
+        getEl('tmc-audit-xlsx').disabled = !records.size && !links.length;
+        getEl('tmc-audit-status').textContent = '';
         const container = getEl('balance-results');
         container.replaceChildren();
         for (const pair of links) {
             const row = L.DomUtil.create('article', '', container);
             const a = endpoint(pair.out), b = endpoint(pair.in);
             L.DomUtil.create('b', '', row).textContent = (a || 'ขาออกหายไป') + ' → ' + (b || 'ขาเข้าหายไป');
-            if (a && b) {
-                for (const time of ['am', 'pm']) {
-                    const left = armTotal(pair.out, true, time), right = armTotal(pair.in, false, time);
-                    const p = L.DomUtil.create('p', '', row);
-                    p.textContent = periods[time] + ' · ';
-                    if (left == null || right == null) {
-                        p.textContent += 'ข้อมูลไม่ครบ (' + (left ?? '–') + ' → ' + (right ?? '–') + ')';
-                        continue;
-                    }
-                    const diff = right - left;
-                    const excess = Math.abs(diff) > pair.limit;
-                    p.classList.toggle('excess', excess);
-                    p.textContent += left + ' → ' + right + ' · ต่าง ' + (diff > 0 ? '+' : '') + diff + (excess ? ' · ตรวจสอบ' : ' · ในเกณฑ์');
-                }
+            for (const time of ['am', 'pm']) {
+                const { state, text } = balance(pair, time);
+                L.DomUtil.create('p', state, row).textContent = periods[time] + ' · ' + text;
             }
             row.append('เกณฑ์ ' + pair.limit + ' คัน/ชม. ');
             const button = L.DomUtil.create('button', '', row);
@@ -5990,6 +7078,163 @@ const tmc = (() => {
         recordHistory();
     };
 
+    // This is a temporary inspection layer. Keep pairs explicit, including
+    // their direction and arm IDs. Never infer links from junction proximity.
+    const balanceBar = getEl('balance-bar'), balanceTime = getEl('balance-time');
+    const balanceLayers = L.layerGroup();
+    let balanceView = null;
+    const armCode = ([id, leg]) => number(id) + '/' + (codes[leg] || '?');
+    function drawBalances() {
+        if (!balanceView) return;
+        balanceLayers.clearLayers();
+        const totals = { ok: 0, excess: 0, unknown: 0 };
+        const colors = { ok: '#116b58', excess: '#af291f', unknown: '#775014' };
+        const points = new Map();
+        for (const pair of links) for (const [id] of [pair.out, pair.in]) {
+            const data = records.get(id)?.data;
+            if (data) points.set(id, data.point);
+        }
+        const occupied = Array.from(points.values(), point => ({
+            point: map.latLngToLayerPoint(point), dx: 89, dy: 42
+        }));
+        const attempts = Math.ceil(map.getSize().y / 55) * 2;
+        let crowded = false;
+        for (const pair of links) {
+            const result = balance(pair, balanceTime.value);
+            totals[result.state]++;
+            const [a, b] = [pair.out, pair.in].map(([id]) => points.get(id));
+            if (!a || !b) continue;
+            const color = colors[result.state];
+            const mid = map.latLngToLayerPoint(a).add(map.latLngToLayerPoint(b)).divideBy(2);
+            // Offset labels for reverse or coincident pairs without moving the anchors.
+            const center = mid.clone();
+            const startY = map.layerPointToContainerPoint(mid).y;
+            for (let n = 0; n <= attempts; n++) {
+                center.y = mid.y + (n % 2 ? -1 : 1) * Math.ceil(n / 2) * 55;
+                const y = startY + center.y - mid.y;
+                if (y > 90 && y < map.getSize().y - 155 && !occupied.some(({ point, dx, dy }) =>
+                    Math.abs(point.x - center.x) < dx && Math.abs(point.y - center.y) < dy)) break;
+                if (n === attempts) { center.y = mid.y; crowded = true; }
+            }
+            occupied.push({ point: center, dx: 144, dy: 54 });
+            const at = map.layerPointToLatLng(center);
+            L.polyline([a, at, b], { color, weight: 4, interactive: false, dashArray: result.state === 'unknown' ? '6 5' : null }).addTo(balanceLayers);
+            const id = armCode(pair.out) + ' → ' + armCode(pair.in);
+            const name = id + '<br>' + (result.delta ? result.delta + ' · ' : '') + result.status;
+            const icon = L.divIcon({ className: 'balance-link ' + result.state, html: name, iconSize: [140, 49] });
+            const marker = L.marker(at, { icon, pane: 'tmcPane', title: id + ' · ' + result.text, riseOnHover: true }).addTo(balanceLayers);
+            const detail = document.createElement('div');
+            detail.textContent = (endpoint(pair.out) || armCode(pair.out)) + ' → ' + (endpoint(pair.in) || armCode(pair.in)) +
+                ' · ' + periods[balanceTime.value] + ' · ' + result.text + ' · เกณฑ์ ' + pair.limit + ' คัน/ชม.';
+            marker.bindPopup(detail);
+        }
+        for (const [id, point] of points) {
+            const icon = L.divIcon({ className: 'balance-point', iconSize: [30, 30], html: number(id) });
+            L.marker(point, { icon, pane: 'tmcPane', interactive: false, keyboard: false }).addTo(balanceLayers);
+        }
+        getEl('balance-summary').textContent = 'ในเกณฑ์ ' + totals.ok + ' · เกิน ' + totals.excess +
+            ' · ตรวจไม่ได้ ' + totals.unknown + (crowded ? ' · ซูมเพื่อแยกป้าย' : '');
+    }
+    function closeBalances() {
+        if (!balanceView) return;
+        map.off('zoomend', drawBalances);
+        balanceLayers.remove().clearLayers();
+        balanceBar.hidden = true;
+        map.getContainer().classList.remove('balance-view');
+        map.setView(balanceView.center, balanceView.zoom, { animate: false, reset: true });
+        balanceView = null;
+    }
+    getEl('balance-map').onclick = () => {
+        const points = links.flatMap(pair => [pair.out, pair.in].map(([id]) => records.get(id)?.data.point)).filter(Boolean);
+        if (!points.length) {
+            getEl('balance-error').textContent = 'ไม่พบทางแยกของคู่ที่กำหนด';
+            return;
+        }
+        closeSurveyTools();
+        activePin?.closePopup();
+        endSizing();
+        endAlign();
+        autosaveNow();
+        balanceView = { center: map.getCenter(), zoom: map.getZoom() };
+        map.getContainer().classList.add('balance-view');
+        balanceBar.hidden = false;
+        balanceLayers.addTo(map);
+        map.fitBounds(L.latLngBounds(points), { paddingTopLeft: [80, 105], paddingBottomRight: [80, 185],
+            maxZoom: 18, animate: false });
+        drawBalances();
+        map.on('zoomend', drawBalances);
+        balanceTime.focus({ preventScroll: true });
+    };
+    balanceTime.onchange = drawBalances;
+    getEl('balance-close').onclick = closeBalances;
+    controlsContainer.addEventListener('click', closeBalances, true);
+    document.addEventListener('keydown', event => { if (event.key === 'Escape') closeBalances(); });
+
+    // The audit covers the selected scenario, including points off the map.
+    // Preserve numeric cells for spreadsheet filters. User names are plain
+    // string cell values, never formula objects or HTML.
+    function auditRows(scenario) {
+        const issues = [], pairs = [], excluded = [];
+        for (const { data } of records.values()) {
+            const point = [scenario, data.id, title(data)];
+            for (const { from, to, time } of missingBase(data)) {
+                issues.push([...point, 'ยังไม่ได้กรอก', codes[from], codes[to], periods[time], 'ปริมาณฐาน', null, 'กรอกค่าที่นับได้ รวมถึงศูนย์']);
+            }
+            for (const { from, to, key, value } of restrictedVolumes(data)) {
+                issues.push([...point, 'มีปริมาณในทิศห้าม', codes[from], codes[to], periods[key.slice(0, 2)],
+                    key.length === 2 ? 'ปริมาณฐาน' : fieldLabel(key).split(' ').slice(1).join(' '), value, 'ตรวจสถานะทิศทางหรือแก้ปริมาณ ค่านี้ไม่รวมในยอด']);
+            }
+            for (const from of arms(data)) for (const { to, index } of destinations(data, from)) {
+                if (isExcluded(data, index)) excluded.push([...point, codes[from], codes[to],
+                    data.counts[index].am ?? null, data.counts[index].pm ?? null, 'ไม่มีหรือห้ามเลี้ยวทุกช่วงเวลา']);
+            }
+        }
+        for (const pair of links) for (const time of ['am', 'pm']) {
+            const result = balance(pair, time);
+            const out = endpoint(pair.out) || armCode(pair.out), input = endpoint(pair.in) || armCode(pair.in);
+            pairs.push([scenario, out, input, periods[time], result.left ?? null, result.right ?? null,
+                result.diff, pair.limit, result.status]);
+            if (result.state !== 'ok') issues.push([scenario, pair.out[0], out, 'สมดุล · ' + result.status,
+                armCode(pair.out), armCode(pair.in), periods[time], 'ส่วนต่าง', result.diff,
+                input + ' · ' + result.text + ' · เกณฑ์ ' + pair.limit + ' คัน/ชม.']);
+        }
+        return { issues, pairs, excluded };
+    }
+    function auditSheet(book, name, header, widths, rows) {
+        const sheet = book.addWorksheet(name, { views: [{ state: 'frozen', xSplit: 1, ySplit: 1 }] });
+        sheet.columns = header.map((title, i) => ({ header: title, width: widths[i] }));
+        sheet.addRows(rows);
+        sheet.autoFilter = { from: 'A1', to: { row: 1, column: header.length } };
+        sheet.getRow(1).height = 26;
+        sheet.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+        sheet.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF164E81' } };
+        sheet.eachRow(row => {
+            row.alignment = { vertical: 'middle', wrapText: true };
+            if (row.number > 1) row.height = 42;
+        });
+    }
+    getEl('tmc-audit-xlsx').onclick = async event => {
+        const button = event.currentTarget, status = getEl('tmc-audit-status');
+        const scenario = getEl('case-select').value;
+        const { issues, pairs, excluded } = auditRows(scenario);
+        button.disabled = true;
+        status.textContent = 'กำลังสร้างรายการข้อสังเกต…';
+        try {
+            const book = await workbook();
+            auditSheet(book, 'ข้อสังเกต', ['สถานการณ์', 'เลขวง', 'จุดสำรวจ', 'สถานะ', 'จาก', 'ไป', 'เวลา', 'ประเภท',
+                'ค่า (คัน/ชม.)', 'รายละเอียด'], [22, 11, 32, 27, 12, 12, 12, 24, 18, 62], issues);
+            auditSheet(book, 'สมดุล', ['สถานการณ์', 'ขาออกต้นทาง', 'ขาเข้าปลายทาง', 'เวลา', 'ออก (คัน/ชม.)', 'เข้า (คัน/ชม.)',
+                'เข้า − ออก (คัน/ชม.)', 'เกณฑ์ (คัน/ชม.)', 'สถานะ'], [22, 35, 35, 12, 18, 18, 23, 19, 25], pairs);
+            auditSheet(book, 'ทิศที่ไม่นับ', ['สถานการณ์', 'เลขวง', 'จุดสำรวจ', 'จาก', 'ไป', 'ฐานเช้า (คัน/ชม.)', 'ฐานเย็น (คัน/ชม.)',
+                'สถานะ'], [22, 11, 32, 12, 12, 21, 21, 34], excluded);
+            const bytes = await book.xlsx.writeBuffer();
+            downloadBlob(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'TMC-audit.xlsx');
+            status.textContent = 'ส่งออกแล้ว · ' + scenario + ' · ข้อสังเกต ' + issues.length + ' รายการ';
+        } catch {
+            status.textContent = 'สร้าง Excel ไม่สำเร็จ ตรวจการเชื่อมต่อแล้วลองใหม่';
+        } finally { button.disabled = !records.size && !links.length; }
+    };
+
     function refreshList() {
         refreshBalance();
         getEl('tmc-layout').hidden = !records.size;
@@ -6003,7 +7248,10 @@ const tmc = (() => {
             const name = L.DomUtil.create('div', '', row);
             name.textContent = number(data.id) + ' · ' + title(data);
             L.DomUtil.create('small', '', name).textContent = [periods[data.period],
-                extras[data.extra], data.style === 'double' ? 'เส้นคู่' : 'เส้นเดี่ยว'].filter(Boolean).join(' · ');
+                extras[data.extra], data.style === 'double' ? 'เส้นคู่' : 'เส้นเดี่ยว', data.layoutLocked && 'ล็อกวง'].filter(Boolean).join(' · ');
+            const conflicts = restrictedVolumes(data);
+            if (conflicts.length) L.DomUtil.create('small', 'tmc-warning', name).textContent =
+                'มีปริมาณในทิศห้าม ' + conflicts.length + ' ช่อง';
             const locate = L.DomUtil.create('button', '', row);
             locate.textContent = 'ไปที่';
             locate.onclick = () => {
@@ -6025,8 +7273,8 @@ const tmc = (() => {
             exportLayout.rows = exportLayout.rows.flatMap(row => {
                 if (row.id !== id) return [row];
                 if (!data) return [];
-                const { offset, badgeOffset, size, positionLocked } = row;
-                return [{ ...data, offset, badgeOffset, size, positionLocked }];
+                const { offset, badgeOffset, size, positionLocked, layoutLocked } = row;
+                return [{ ...data, offset, badgeOffset, size, positionLocked, layoutLocked }];
             });
         }
         remove(id);
@@ -6048,23 +7296,26 @@ const tmc = (() => {
             ` · ${extra} <b style="color:${inColor.value}">+เข้า</b> <b style="color:${outColor.value}">+ออก</b>` : '');
     }
 
-    function legend() {
+    function legend(contains) {
         if (!records.size || hiddenLayers.has('tmc')) return '';
         const keys = new Map();
         for (const { data } of records.values()) {
+            if (!contains(data.point)) continue;
             const text = keyText(data);
             if (!keys.has(text)) keys.set(text, []);
             keys.get(text).push(number(data.id));
         }
-        return '<div class="tmc-legend"><b>ปริมาณจราจรทางแยก · คัน/ชม.</b>' +
-            Array.from(keys, ([text, ids]) => '<div>' + (keys.size > 1 ? ids.join(', ') + ' · ' : '') + text + '</div>').join('') +
-            '</div>';
+        return Array.from(keys, ([text, ids]) => '<div>' + (keys.size > 1 ? ids.join(', ') + ' · ' : '') + text + '</div>').join('');
     }
 
     const totals = getEl('tmc-totals');
     function showTotals() {
         const count = missingBase(draft).length;
-        getEl('tmc-total-status').textContent = count ? 'ขาด ' + count + ' ช่อง' : 'ครบทุกช่อง';
+        const movements = arms(draft).flatMap(leg => destinations(draft, leg));
+        const excluded = movements.filter(({ index }) => isExcluded(draft, index)).length;
+        const status = count ? 'ขาด ' + count + ' ช่อง' : 'ครบทุกช่อง';
+        getEl('tmc-total-status').textContent = excluded === movements.length ? 'ไม่มีทิศที่นับ' :
+            status + (excluded ? ' · ไม่นับ ' + excluded + ' ทิศ' : '');
         const table = totals.querySelector('table');
         for (const body of [...table.tBodies]) body.remove();
         if (!totals.open) return;
@@ -6087,7 +7338,7 @@ const tmc = (() => {
                     const cell = row.insertCell();
                     const value = filled ? sum.toLocaleString('en-US') : '–';
                     if (!missing.length) {
-                        cell.textContent = value;
+                        cell.textContent = filled ? value : 'ไม่มีทิศ';
                         continue;
                     }
                     const button = L.DomUtil.create('button', '', cell);
@@ -6107,8 +7358,21 @@ const tmc = (() => {
     totals.ontoggle = () => { if (totals.open) showTotals(); };
 
     function preview() {
-        const cells = [...getEl('tmc-inputs').querySelectorAll('input:enabled')];
-        const invalid = cells.find(input => !input.validity.valid);
+        const inputs = [...getEl('tmc-inputs').querySelectorAll('input:enabled')];
+        const invalid = inputs.find(input => !input.validity.valid);
+        const cells = inputs.filter(input => !input.closest('.tmc-excluded'));
+        for (const input of inputs) {
+            input.classList.toggle('tmc-positive', !!input.closest('.tmc-excluded') &&
+                input.validity.valid && Number(input.value.replace(',', '')) > 0);
+        }
+        const conflicts = restrictedVolumes(draft);
+        const warning = getEl('tmc-conflict');
+        warning.hidden = !conflicts.length;
+        if (conflicts.length) {
+            const first = conflicts[0];
+            warning.textContent = 'มีปริมาณในทิศห้าม ' + conflicts.length + ' ช่อง · ' + first.detail + ' · แตะเพื่อตรวจ';
+            warning.onclick = () => revealMovement(first.from, first.to, first.key);
+        } else { warning.textContent = ''; warning.onclick = null; }
         getEl('tmc-error').textContent = invalid ?
             invalid.getAttribute('aria-label') + ' · ' + invalid.validationMessage : '';
         const filled = cells.filter(input => input.value.trim() && input.validity.valid).length;
@@ -6244,17 +7508,24 @@ const tmc = (() => {
         return true;
     }
 
+    function revealMovement(from, to, key) {
+        if (!form.reportValidity()) return false;
+        const time = key.slice(0, 2);
+        const extra = Object.keys(extras).find(type => key.includes(type));
+        if (!times(draft).includes(time)) getEl('tmc-period').value = draft.period = 'both';
+        if (extra) getEl('tmc-extra').value = draft.extra = extra;
+        activeLeg = from;
+        inputs();
+        return focusMovement(from, to, key);
+    }
+
     function openMovement(id, from, to, time) {
         const data = records.get(id)?.data;
-        if (!data || editor.open || !['am', 'pm'].includes(time) || !arms(data).includes(from) ||
+        if (!data || editor.open || !countKeys.includes(time) || !arms(data).includes(from) ||
             !destinations(data, from).some(move => move.to === to)) return false;
         endSizing();
         edit(data);
-        if (!times(draft).includes(time)) {
-            getEl('tmc-period').value = draft.period = 'both';
-            inputs();
-        }
-        return focusMovement(from, to, time);
+        return revealMovement(from, to, time);
     }
 
     const large = getEl('tmc-large');
@@ -6328,14 +7599,15 @@ const tmc = (() => {
         event.preventDefault();
         if (!form.reportValidity()) return;
         const cells = Array.from(getEl('tmc-inputs').querySelectorAll('input:enabled'));
-        const index = cells.indexOf(event.target);
-        if (index + 1 < cells.length) return cells[index + 1].focus();
+        const nextCell = cells.slice(cells.indexOf(event.target) + 1).find(input => !input.closest('.tmc-excluded'));
+        if (nextCell) return nextCell.focus();
         const legs = arms(draft);
         const next = legs[legs.indexOf(activeLeg) + 1];
         if (next == null) return getEl('tmc-save').focus();
         activeLeg = next;
         inputs();
-        getEl('tmc-inputs').querySelector('input:enabled')?.focus();
+        (getEl('tmc-inputs').querySelector('tr:not(.tmc-excluded) input:enabled') ||
+            getEl('tmc-inputs').querySelector('button:enabled'))?.focus();
     });
 
     function inputRows() {
@@ -6369,6 +7641,26 @@ const tmc = (() => {
                 const row = body.insertRow();
                 row.innerHTML = `<th scope="row"><span><svg aria-hidden="true" viewBox="-21 -32 42 38">${movementArrow(delta)}</svg>${turn}</span></th>`;
                 if (!enabled) row.classList.add('tmc-inactive');
+                else {
+                    const cell = row.cells[0], caption = cell.firstElementChild;
+                    const button = L.DomUtil.create('button', 'tmc-exclude', cell);
+                    button.type = 'button';
+                    button.dataset.slot = index;
+                    button.setAttribute('aria-label', 'ไม่มีหรือห้ามเลี้ยว · ' + armName(draft, activeLeg) + ' ' + turn);
+                    button.setAttribute('aria-pressed', String(isExcluded(draft, index)));
+                    button.append(caption);
+                    row.classList.toggle('tmc-excluded', isExcluded(draft, index));
+                    button.onclick = () => {
+                        const exclude = !isExcluded(draft, index);
+                        setExcluded(draft, index, exclude);
+                        // The morning and evening tables share one movement state.
+                        for (const el of target.querySelectorAll(`.tmc-exclude[data-slot="${index}"]`)) {
+                            el.setAttribute('aria-pressed', String(exclude));
+                            el.closest('tr').classList.toggle('tmc-excluded', exclude);
+                        }
+                        preview();
+                    };
+                }
                 for (const col of columns) {
                     const input = L.DomUtil.create('input', '', row.insertCell());
                     input.id = 'tmc-' + index + '-' + col.key;
@@ -6438,6 +7730,7 @@ const tmc = (() => {
         activeLeg = 0;
         const exists = records.has(data.id);
         getEl('tmc-delete').hidden = !exists;
+        getEl('tmc-size').disabled = !!draft.layoutLocked;
         for (const key of fields) getEl('tmc-' + key).value = draft[key];
         getEl('arm-editor').open = false;
         totals.open = false;
@@ -6514,10 +7807,13 @@ const tmc = (() => {
     return {
         get count() { return records.size; },
         get placing() { return !!placement; },
+        get auditing() { return !!balanceView; },
         get colors() {
             return defaultsSelected() ? undefined : { in: inColor.value, out: outColor.value };
         },
-        cancelPlacement, endSizing, openSizing, place, legend, normalize, restoreColors, armName, missingBase, openMovement,
+        cancelPlacement, endSizing, openSizing, place, legend, normalize, restoreColors, armName, missingBase, openMovement, resetTable,
+        comparison,
+        slot, isExcluded, restrictedVolumes,
         forPin(marker) {
             const point = marker.getLatLng();
             const record = Array.from(records.values()).find(r => point.equals(r.data.point));
@@ -6535,6 +7831,9 @@ const tmc = (() => {
         serialize: () => Array.from(records.values(), record => record.data),
         setVisible(visible) { if (visible) layers.addTo(map); else layers.remove(); },
         restore(rows, pairs = []) {
+            endAlign();
+            closeBalances();
+            if (importReview.open) importReview.close('cancel');
             links = Array.isArray(pairs) ? pairs.filter(p => [p?.out, p?.in].every(a =>
                 Array.isArray(a) && a.length === 2 && a.every(Number.isSafeInteger)) &&
                 Number.isSafeInteger(p.limit) && p.limit >= 0) : [];
@@ -6582,9 +7881,13 @@ const planOverlay = (() => {
         getEl('plan-settings').hidden = !data;
         error.textContent = '';
         if (!data) return;
-        image.setBounds(bounds()).setOpacity(data.opacity / 100);
         getEl('plan-name').textContent = data.name;
         for (const key of ['nw', 'se']) getEl('plan-' + key).value = data[key].map(v => v.toFixed(7)).join(', ');
+        updateImage();
+    }
+    // Keep draft coordinates intact until the user applies them.
+    function updateImage() {
+        image.setBounds(bounds()).setOpacity(data.opacity / 100);
         for (const key of ['opacity', 'angle']) {
             getEl('plan-' + key).value = data[key];
             getEl('plan-' + key + '-value').textContent = data[key] + (key === 'angle' ? '°' : '%');
@@ -6643,10 +7946,14 @@ const planOverlay = (() => {
             error.textContent = 'ตรวจชนิดภาพ ขนาดไม่เกิน 5 MB และตำแหน่งวางบนแผนที่';
         }
     };
-    for (const key of ['angle', 'opacity']) getEl('plan-' + key).oninput = event => {
-        data[key] = +event.target.value;
-        render();
-    };
+    for (const key of ['angle', 'opacity']) {
+        const slider = getEl('plan-' + key);
+        slider.oninput = () => {
+            data[key] = +slider.value;
+            updateImage();
+        };
+        slider.onchange = recordHistory;
+    }
     getEl('plan-apply').onclick = () => {
         const nw = parseLatLng(getEl('plan-nw').value), se = parseLatLng(getEl('plan-se').value);
         if (!nw || !se || !valid(asPair(nw), asPair(se))) {
@@ -6662,7 +7969,29 @@ const planOverlay = (() => {
         hiddenLayers.delete('plan');
         display();
         closeSurveyTools();
-        fitSurveyBounds(bounds());
+        // Leaflet's image bounds omit CSS rotation around the projected centre.
+        const nw = map.project(data.nw), se = map.project(data.se);
+        const centre = nw.add(se).divideBy(2), half = se.subtract(nw).divideBy(2);
+        const angle = data.angle * Math.PI / 180;
+        const cos = Math.abs(Math.cos(angle)), sin = Math.abs(Math.sin(angle));
+        const extent = L.point(half.x * cos + half.y * sin, half.x * sin + half.y * cos);
+        const visible = L.latLngBounds(map.unproject(centre.subtract(extent)), map.unproject(centre.add(extent)));
+        const size = map.getSize(), legend = visibleLegend().getBoundingClientRect();
+        const top = getEl('map-header').getBoundingClientRect().bottom + 10;
+        const bottom = size.y - (getEl('map-dock').getBoundingClientRect().top || size.y) + 12;
+        // Allow for the dock, zoom controls and a draggable legend without moving them.
+        let padding = [24, top, 76, bottom];
+        if (legend.width) {
+            const options = [
+                [legend.right + 10, top, 76, bottom], [24, top, size.x - legend.left + 10, bottom],
+                [24, legend.bottom + 10, 76, bottom], [24, top, 76, size.y - legend.top + 10]
+            ];
+            const scale = ([l, t, r, b]) => Math.min((size.x - l - r) / extent.x, (size.y - t - b) / extent.y);
+            const best = options.sort((a, b) => scale(b) - scale(a))[0];
+            if (scale(best) > 0) padding = best;
+        }
+        map.fitBounds(visible, { paddingTopLeft: padding.slice(0, 2), paddingBottomRight: padding.slice(2),
+            maxZoom: 18, animate: false });
         updateLegend();
     };
     getEl('plan-remove').onclick = () => {
@@ -6751,7 +8080,7 @@ const study = (() => {
             return clean;
         }) : [];
         planOverlay.restore(state.plan);
-        getEl('tmc-source').value = getEl('tmc-feedback').textContent = '';
+        tmc.resetTable();
         refresh();
     }
     function refresh() {
@@ -6773,7 +8102,7 @@ const study = (() => {
         active = name;
         scenarios.set(active, null);
         showTraffic(state);
-        getEl('tmc-source').value = getEl('tmc-feedback').textContent = '';
+        tmc.resetTable();
         changed();
     }
     function changed() {
@@ -6820,8 +8149,9 @@ const study = (() => {
             ...(activeLegendLayout() && { legendLayout: activeLegendLayout() }),
             north: exportNorth.checked, scale: exportScale.checked, expanded: reportTemplate.open,
             layout: { ...activeLayout() },
-            bubbles: tmc.serialize().map(({ id, point, offset, badgeOffset, size, positionLocked }) =>
-                ({ id, point, offset, size, ...(badgeOffset && { badgeOffset }), ...(positionLocked && { positionLocked }) })),
+            bubbles: tmc.serialize().map(({ id, point, offset, badgeOffset, size, positionLocked, layoutLocked }) =>
+                ({ id, point, offset, size, ...(badgeOffset && { badgeOffset }), ...(positionLocked && { positionLocked }),
+                    ...(layoutLocked && { layoutLocked }) })),
             labelsAt: markers.map(m => {
                 const offset = labelOffsetFor(m), pinOffset = pinOffsetFor(m);
                 return { key: pinKey(m), ...(pinOffset && { pinOffset }), ...(offset && { offset }),
@@ -6897,7 +8227,7 @@ const study = (() => {
             const layout = offsets.get(row.id);
             const same = layout && row.point.lat === layout.point.lat && row.point.lng === layout.point.lng;
             return { ...row, ...(same ? { size: layout.size, offset: layout.offset, badgeOffset: layout.badgeOffset,
-                positionLocked: layout.positionLocked } : {}), period: time || row.period };
+                positionLocked: layout.positionLocked, layoutLocked: layout.layoutLocked } : {}), period: time || row.period };
         });
         tmc.restore(rows, tmc.links);
         showLayers(view);
@@ -6954,7 +8284,8 @@ const study = (() => {
     function batchCount() {
         const count = chosen('view-list').length * chosen('batch-cases').length * batchTimes().length;
         getEl('batch-run').textContent = 'ส่งออก ZIP · ' + count + ' ภาพ';
-        getEl('batch-check').disabled = getEl('batch-run').disabled = !count;
+        getEl('batch-pdf').textContent = 'ดู PDF · ' + count + ' หน้า';
+        getEl('batch-pdf').disabled = getEl('batch-check').disabled = getEl('batch-run').disabled = !count;
     }
     for (const key of ['am', 'pm', 'both']) getEl('batch-' + key).onchange = batchCount;
 
@@ -6977,9 +8308,11 @@ const study = (() => {
         }
         locateReportIssue(issue);
     }
-    getEl('batch-check').onclick = () => runBatch(true);
-    getEl('batch-run').onclick = () => runBatch(false);
-    async function runBatch(checkOnly) {
+    getEl('batch-check').onclick = () => runBatch('check');
+    getEl('batch-run').onclick = () => runBatch('zip');
+    getEl('batch-pdf').onclick = () => runBatch('pdf');
+    async function runBatch(format) {
+        const checkOnly = format === 'check', pdf = format === 'pdf';
         const start = getEl('batch-start').valueAsNumber;
         if (busy || flowJob || !Number.isInteger(start) || start < 1 || start > 99999) {
             batchError.textContent = flowJob ? 'รอคำนวณเส้นทางให้เสร็จก่อน' : 'ระบุเลขรูป 1–99999';
@@ -6994,20 +8327,20 @@ const study = (() => {
         if (!jobs.length) return;
         const periods = { am: 'เช้า', pm: 'เย็น', both: 'เช้า (เย็น)' };
         batchError.textContent = '';
-        if (!checkOnly) {
+        if (format === 'zip') {
             recordHistory();
             autosaveNow();
         }
         busy = true;
         stopped = false;
-        status.textContent = checkOnly ? 'กำลังตรวจภาพ' : 'กำลังเตรียมไฟล์ ZIP';
+        status.textContent = checkOnly ? 'กำลังตรวจภาพ' : pdf ? 'กำลังเตรียมตัวอย่าง PDF' : 'กำลังเตรียมไฟล์ ZIP';
         progress.showModal();
-        const reports = [];
+        const reports = [], pages = [];
         let result = '';
         try {
-            if (checkOnly) await document.fonts.ready;
+            if (checkOnly || pdf) await document.fonts.ready;
             else if (!window.JSZip) await loadScript('https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js');
-            const zip = checkOnly ? null : new JSZip();
+            const zip = format === 'zip' ? new JSZip() : null;
             for (const [i, { view, name, time }] of jobs.entries()) {
                 if (stopped) break;
                 const label = [view.name, name, periods[time]].join(' · ');
@@ -7022,7 +8355,7 @@ const study = (() => {
                 }
                 await applyView(view, time);
                 reportFigure.value = start + i;
-                exportTitle.value = [view.title, label].filter(Boolean).join(' · ');
+                if (!pdf) exportTitle.value = [view.title, label].filter(Boolean).join(' · ');
                 if (stopped) break;
                 if (checkOnly) {
                     layoutExportFrame();
@@ -7032,17 +8365,21 @@ const study = (() => {
                     closeExportPanel();
                     continue;
                 }
-                const blob = await runExport(true);
+                const blob = await runExport(true, pdf ? { page: i + 1, total: jobs.length, label, view: view.name } : null);
                 if (!blob) { stopped = true; break; }
+                if (pdf) {
+                    pages.push(blob);
+                    continue;
+                }
                 const filename = String(start + i).padStart(3, '0') + '-' + label.replace(/[\\/:*?"<>|\u0000-\u001F]/g, '_');
                 zip.file(filename + '.png', blob);
             }
-            if (!stopped && !checkOnly) {
+            if (!stopped && zip) {
                 status.textContent = 'กำลังรวมภาพใน ZIP';
                 const zipBlob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
                 if (!stopped) downloadBlob(zipBlob, 'MapTools-' + jobs.length + '.zip');
             }
-            if (checkOnly) result = stopped ? 'หยุดตรวจภาพแล้ว' : '';
+            if (checkOnly || pdf) result = stopped ? (pdf ? 'ยกเลิกการส่งออกแล้ว' : 'หยุดตรวจภาพแล้ว') : '';
             else result = stopped ? 'ยกเลิกการส่งออกแล้ว' : 'ส่งออกแล้ว ' + jobs.length + ' ภาพ';
         } catch (err) {
             batchError.textContent = (checkOnly ? 'ตรวจภาพไม่สำเร็จ · ' : 'ส่งออกไม่สำเร็จ · ') + err.message;
@@ -7064,10 +8401,219 @@ const study = (() => {
                 if (result) showToast(result);
             }
         }
-        if (checkOnly && !stopped && !batchError.textContent) showReportReview(reports, openReviewJob);
+        if (!stopped && !batchError.textContent) {
+            if (checkOnly) showReportReview(reports, openReviewJob);
+            if (pdf) pdfPreview(pages);
+        }
     }
     return { serialize, restore, get busy() { return busy; },
         hasData: () => !!planOverlay.data || !!views.length || scenarios.size > 1 || active !== initial };
+})();
+
+// Read-only comparison. The active scenario lives on the map, while the
+// remaining scenarios own their own saved counts. Never activate either one.
+(() => {
+    const dialog = getEl('comparison-review');
+    const before = getEl('comparison-before'), after = getEl('comparison-after');
+    const point = getEl('comparison-point'), period = getEl('comparison-period');
+    const status = getEl('comparison-status'), feedback = getEl('comparison-feedback');
+    const content = getEl('comparison-content'), charts = getEl('comparison-charts'), rows = getEl('comparison-rows');
+    const png = getEl('comparison-png'), pdf = getEl('comparison-pdf');
+    const cases = new Map();
+    const labels = ['ก่อน', 'หลัง', 'ผลต่าง'];
+    const help = getEl('comparison-help').textContent;
+    let report;
+
+    function render() {
+        report = null;
+        feedback.textContent = '';
+        charts.replaceChildren();
+        rows.replaceChildren();
+        content.hidden = png.disabled = pdf.disabled = true;
+        if (before.value === after.value) {
+            status.textContent = 'เลือกสถานการณ์ก่อนและหลังให้ต่างกัน';
+            return;
+        }
+        if (!point.value) {
+            status.textContent = 'ยังไม่มีแผนภาพ TMC ในสองชุดนี้';
+            return;
+        }
+        const id = Number(point.value);
+        const result = tmc.comparison(cases.get(before.value).get(id), cases.get(after.value).get(id), period.value);
+        if (result.error) {
+            status.textContent = result.error + ' จึงเปรียบเทียบไม่ได้';
+            return;
+        }
+        const { rows: moves, charts: pictures } = result;
+        const matched = moves.filter(row => row.delta != null);
+        const excluded = moves.filter(row => row.excluded.some(Boolean)).length;
+        const up = matched.filter(row => row.delta > 0).length, down = matched.filter(row => row.delta < 0).length;
+        const summary = 'เทียบได้ ' + matched.length + ' จาก ' + moves.length + ' ทิศ';
+        const changes = ['เพิ่ม ' + up, 'ลด ' + down, 'เท่าเดิม ' + (matched.length - up - down)];
+        const omitted = 'ข้อมูลไม่ครบ ' + (moves.length - matched.length - excluded) + ' · ไม่นับ ' + excluded;
+        status.textContent = [summary, ...changes, omitted].join(' · ');
+        const titles = [before.value, after.value, 'คัน/ชม. (%)'];
+        for (const [i, picture] of pictures.entries()) {
+            const figure = L.DomUtil.create('figure', '', charts);
+            const caption = L.DomUtil.create('figcaption', '', figure);
+            L.DomUtil.create('small', '', caption).textContent = labels[i];
+            L.DomUtil.create('strong', '', caption).textContent = titles[i];
+            const circle = L.DomUtil.create('div', '', figure);
+            circle.innerHTML = picture;
+        }
+        for (const move of moves) {
+            const tr = rows.insertRow();
+            const direction = L.DomUtil.create('th', '', tr);
+            direction.scope = 'row';
+            direction.textContent = move.direction;
+            L.DomUtil.create('small', '', direction).textContent = move.name;
+            for (const [i, volume] of move.values.entries()) {
+                tr.insertCell().textContent = move.excluded[i] ? 'ไม่นับ' : volume?.toLocaleString('en-US') ?? 'ว่าง';
+            }
+            for (const value of [move.change, move.percent]) {
+                const cell = tr.insertCell();
+                cell.textContent = value ?? '–';
+                if (move.color) cell.style.color = move.color;
+            }
+        }
+        content.hidden = false;
+        if (!matched.length) {
+            feedback.textContent = 'เลือกจุดหรือช่วงเวลาที่มีข้อมูลตรงกันอย่างน้อยหนึ่งทิศ';
+            return;
+        }
+        png.disabled = pdf.disabled = false;
+        report = { id, pictures, titles, summary, changes, omitted, time: period.value,
+            title: 'TMC ' + point.selectedOptions[0].textContent, period: period.selectedOptions[0].textContent };
+    }
+
+    function selectPair() {
+        const old = Number(point.value);
+        const a = cases.get(before.value), b = cases.get(after.value);
+        const ids = [...new Set([...a.keys(), ...b.keys()])].sort((x, y) => x - y);
+        point.replaceChildren(...ids.map(id => {
+            const name = a.get(id)?.name || b.get(id)?.name;
+            const note = !a.has(id) ? 'เฉพาะชุดหลัง' : !b.has(id) ? 'เฉพาะชุดก่อน' : '';
+            return new Option([String(id).padStart(2, '0'), name, note].filter(Boolean).join(' · '), id);
+        }));
+        const selected = ids.includes(old) ? old : ids.find(id => a.has(id) && b.has(id));
+        if (selected) point.value = selected;
+        point.disabled = !ids.length;
+        render();
+    }
+    before.onchange = after.onchange = selectPair;
+    point.onchange = period.onchange = render;
+    getEl('comparison-swap').onclick = () => {
+        [before.value, after.value] = [after.value, before.value];
+        selectPair();
+    };
+    getEl('case-compare').onclick = () => {
+        const { active, scenarios } = study.serialize();
+        const error = getEl('case-error');
+        if (scenarios.length < 2) {
+            error.textContent = 'ต้องมีอย่างน้อยสองสถานการณ์ กรอกชื่อชุดใหม่แล้วกดทำสำเนา';
+            getEl('case-name').focus();
+            return;
+        }
+        error.textContent = '';
+        for (const { name, state } of scenarios) {
+            const items = name === active ? tmc.serialize() : state?.tmc;
+            const points = new Map();
+            for (const raw of Array.isArray(items) ? items : []) {
+                const item = tmc.normalize(raw);
+                if (item && !points.has(item.id)) points.set(item.id, item);
+            }
+            cases.set(name, points);
+        }
+        for (const select of [before, after]) select.replaceChildren(...[...cases.keys()].map(name => new Option(name, name)));
+        after.value = active === before.value ? scenarios[1].name : active;
+        point.replaceChildren();
+        getEl('comparison-paper').value = exportPaper.value.startsWith('a3') ? 'a3l' : 'a4l';
+        selectPair();
+        dialog.showModal();
+        dialog.querySelector('.comparison-body').scrollTop = 0;
+    };
+    getEl('comparison-close').onclick = () => dialog.close();
+    dialog.onclose = () => {
+        report = null;
+        cases.clear();
+        charts.replaceChildren();
+        rows.replaceChildren();
+    };
+
+    // Draw the exact preview SVGs at print resolution. Canvas handles Thai
+    // labels using the document's loaded fonts, independently of the map.
+    async function comparisonImage(job, asPdf) {
+        await document.fonts.ready;
+        const images = await Promise.all(job.pictures.map(async markup => {
+            const img = new Image();
+            img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(markup);
+            await img.decode();
+            return img;
+        }));
+        const canvas = document.createElement('canvas');
+        canvas.width = 3000;
+        canvas.height = 1650;
+        const ctx = canvas.getContext('2d', { alpha: false });
+        ctx.scale(2, 2);
+        const searchRows = [];
+        function text(value, x, y, size, color, width, align = 'center') {
+            ctx.fillStyle = color;
+            ctx.textAlign = align;
+            ctx.font = '600 ' + size + 'px Sarabun, sans-serif';
+            ctx.fillText(value, x, y, width);
+            const actual = Math.min(width, ctx.measureText(value).width);
+            const left = align === 'left' ? x : x - (align === 'right' ? actual : actual / 2);
+            searchRows.push({ text: value, x: left * 2, y: y * 2, width: actual * 2, size: size * 2 });
+        }
+        const ink = '#132f48', muted = '#425d71';
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, 1500, 825);
+        ctx.fillStyle = ink;
+        ctx.fillRect(0, 0, 1500, 84);
+        text(job.title, 40, 53, 30, '#fff', 990, 'left');
+        text('ช่วง' + job.period + ' · ปริมาณฐาน (คัน/ชม.)', 1460, 52, 24, '#b8f4ec', 402, 'right');
+        for (const [i, img] of images.entries()) {
+            const x = 260 + i * 490;
+            text(labels[i], x, 120, 20, muted, 450);
+            text(job.titles[i], x, 155, 26, ink, 450);
+            ctx.drawImage(img, x - 223, 172, 446, 446);
+            if (asPdf) {
+                const svg = charts.children[i]?.querySelector('svg');
+                const bounds = svg?.getBoundingClientRect();
+                if (bounds?.width) for (const node of svg.querySelectorAll('text')) {
+                    const row = svgSearchRow(node, bounds, 892 / bounds.width, (x - 223) * 2, 344);
+                    if (row) searchRows.push(row);
+                }
+            }
+        }
+        ctx.fillStyle = '#edf4f8';
+        ctx.fillRect(32, 640, 1436, 75);
+        text(job.summary, 57, 687, 23, ink, 355, 'left');
+        job.changes.forEach((value, i) => text(value, 500 + i * 207, 687, 24, ['#b33e12', '#145db2', ink][i], 195));
+        text(job.omitted, 1440, 687, 22, muted, 390, 'right');
+        text(help, 750, 775, 21, muted, 1400);
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+        if (!blob) throw Error('ไม่สามารถสร้างภาพได้');
+        return { blob, searchRows };
+    }
+    png.onclick = pdf.onclick = async event => {
+        const job = report;
+        if (!job) return;
+        const asPdf = event.currentTarget === pdf;
+        png.disabled = pdf.disabled = true;
+        feedback.textContent = 'กำลังสร้างภาพ…';
+        try {
+            const { blob, searchRows } = await comparisonImage(job, asPdf);
+            if (!dialog.open || report !== job) return;
+            if (asPdf) await openComparisonPdf(blob, job.titles.slice(0, 2).join(' → ') + ' · ช่วง' + job.period, searchRows);
+            else downloadBlob(blob, 'TMC-' + job.id + '-' + job.time + '-comparison.png');
+            if (report === job) feedback.textContent = '';
+        } catch (err) {
+            if (report === job) feedback.textContent = 'ส่งออกไม่สำเร็จ กรุณาลองอีกครั้ง';
+        } finally {
+            if (report === job) png.disabled = pdf.disabled = false;
+        }
+    };
 })();
 
 // Wait until Leaflet has placed every overlay. Loading a project or a named
@@ -7076,7 +8622,7 @@ let zoomLayoutFrame;
 map.on('zoomend', () => {
     cancelAnimationFrame(zoomLayoutFrame);
     const options = activeLayout();
-    if (!options.autoZoom || study.busy || document.body.classList.contains('exporting')) return;
+    if (!options.autoZoom || study.busy || tmc.auditing || document.body.classList.contains('exporting')) return;
     zoomLayoutFrame = requestAnimationFrame(() => {
         if (options !== activeLayout() || !options.autoZoom || study.busy || tmc.placing || activeDrawHandler ||
             isAddingText || routingActive() || openInspector() || document.querySelector('dialog[open]') ||
@@ -7110,8 +8656,9 @@ function arrangeSurvey(framed, shrink = false, onlyId = null, onZoom = false) {
     const position = p => map.latLngToContainerPoint(p);
     const visible = markers.filter(m => map.hasLayer(m) && inside(position(m.getLatLng())));
     const rows = tmc.serialize();
-    const targets = hiddenLayers.has('tmc') ? [] : rows.filter(d =>
-        (onlyId == null || d.id === onlyId) && inside(position(d.point))).sort((a, b) => b.size - a.size);
+    const inFrame = hiddenLayers.has('tmc') ? [] : rows.filter(d =>
+        (onlyId == null || d.id === onlyId) && inside(position(d.point)));
+    const targets = inFrame.filter(d => !d.layoutLocked).sort((a, b) => b.size - a.size);
     const bubbles = targets.filter(d => !prefs.lockManual || !d.positionLocked);
     const avoid = el => {
         const r = el?.getBoundingClientRect();
@@ -7377,8 +8924,8 @@ function arrangeSurvey(framed, shrink = false, onlyId = null, onZoom = false) {
         autosaveNow();
     }
     if (onZoom) return;
-    const omitted = framed && !hiddenLayers.has('tmc') ? rows.length - targets.length : 0;
-    const locked = fixedLabels.size + targets.length - bubbles.length;
+    const omitted = framed && !hiddenLayers.has('tmc') ? rows.length - inFrame.length : 0;
+    const locked = fixedLabels.size + inFrame.length - bubbles.length;
     showToast('จัดแล้ว ' + moved + ' รายการ' + (resized ? ' · ย่อ ' + resized + ' วงให้พอดี' : '') +
         (locked ? ' · คงตำแหน่งที่ล็อก ' + locked + ' รายการ' : '') +
         (omitted ? ' · จุดนอกกรอบ ' + omitted + ' จุด' : '') +

@@ -21,7 +21,7 @@
 - Styling: Tailwind Play CDN, Phosphor Icons 2.1.1, `style.css` and Sarabun (Google Fonts, loaded with `crossorigin="anonymous"` so exports can embed it)
 - Export: modern-screenshot 4.7.0 for paper-size PNG; html2canvas 1.4.1 for screen export and as fallback
 - Colour picker: iro.js 5
-- On demand: Proj4js 2.15.0 for UTM, ExcelJS 4.4.0 for TMC workbooks and JSZip 3.10.1 for batch PNG exports. Valhalla supplies routes and isochrones.
+- On demand: Proj4js 2.15.0 for UTM, ExcelJS 4.4.0 for TMC workbooks, JSZip 3.10.1 for batch PNG exports and pdf-lib 1.17.1 with @pdf-lib/fontkit 1.1.1 for PDF downloads. PDF search uses the bundled `assets/fonts/Sarabun-Regular.ttf` under the SIL Open Font License in `assets/fonts/OFL.txt`. Valhalla supplies routes and isochrones.
 - Tests: Playwright 1.62.1 (Chromium) scripts in `tests/e2e/`, Node 22 in CI
 
 ## Standard commands
@@ -38,16 +38,18 @@ npm install
 npx playwright install chromium
 npm test
 ```
-`npm test` serves the repository root on 127.0.0.1:8765 and runs suites `01`–`28` in order. Each run creates its own `tests/e2e/.output/run-*` directory. Keep screenshots, demonstration files and review exports under `output/` out of commits.
+`npm test` serves the repository root on 127.0.0.1:8765 and runs suites `01`–`40` in order. Each run creates its own `tests/e2e/.output/run-*` directory. Keep screenshots, demonstration files and review exports under `output/` out of commits.
 
 ## Architecture / invariants
 - One page, one script. Leaflet layers (`markers`, `drawnItems`) and survey state use `serializeProject()` / `loadProject()` for files, autosave and undo/redo. File and autosave reads go through `openSavedProject()` to guard against unrelated JSON and roll back incomplete loads.
 - Project file format v2: `markers[]` (labelText, markerColor, pointType, code, latlng, radii) and `shapes[]` (text, arrow, circle, geojson). `drawnShapes` GeoJSON is also written for GIS use. Files from the original tool (no `shapes`) must still open, with arrows re-paired.
 - Survey point types and code prefixes live in `SURVEY_TYPES`; both TMC types share numbering.
 - Optional `survey` data includes layer visibility, pin locking, traffic flows, stored routes, TMC diagrams, movement colors, balance checks, scenarios, saved views and the embedded plan. Existing v2 files without these fields must open.
-- Keep TMC movement indices stable for existing four-arm data. Distinguish zero from a blank count. A scenario has its own counts and flows. Saved report views may override the layout without moving the survey coordinates.
+- Keep TMC movement indices stable for existing four-arm data. Distinguish zero from a blank count. A scenario has its own counts and flows. Saved report views may override the layout without moving the survey coordinates. The optional `survey.legendLayout` and `views[].legendLayout` store placement, style, entry order and captions. Frame counts use geographic anchors.
+- TMC `excluded` holds numeric movement slots. Excluded movements retain raw counts but do not draw arrows, contribute to flow totals or count as missing. Flag positive counts on these movements. Audit only explicit directed balance links. Scenario comparisons require matching geometry, coordinates, directions and ID. Compare only complete base counts for the requested period. A zero baseline has no percentage change.
+- A per-diagram `layoutLocked` flag protects size and pixel offsets independently of the automatic layout preference. The map and saved views retain optional `layout.vectorStyle` overrides. Restore original provider layers and credits when resetting or switching maps.
 - All user, file, geocoder and CSV text is escaped before it reaches HTML.
-- Autosave key `map-tools-classic:autosave` in localStorage. Retry failed writes and preserve unreadable backups on startup. The report template uses a separate key, `map-tools-classic:report-template`.
+- Autosave key `map-tools-classic:autosave` in localStorage. Retry failed writes and preserve unreadable backups on startup. The latest unreadable original is copied to `map-tools-classic:autosave:recovery` before replacing it with a new project. The report template uses a separate key, `map-tools-classic:report-template`.
 - Undo/redo uses whole-project snapshots (100 steps, in memory only).
 - Paper export resizes the map container onto the on-screen frame, captures, then restores the exact view (`setView … reset: true`).
 - Vector basemaps need `preserveDrawingBuffer`; paper export temporarily raises the MapLibre pixel ratio and restores it.
@@ -58,13 +60,13 @@ npm test
 - Survey types, auto codes, legend (included in exports), CSV export/import round trip, KML export.
 - Quick pin mode, optional names, undo/redo, autosave restore.
 - Full-screen export ("เต็มจอ") uses viewport pixels. Paper PNGs use the selected print density. Check visible pins, labels, TMC diagrams and numbered badges for clipping and overlap before capture. Respect manual layout locks when arranging on zoom. Restore the map, history and autosave after export or cancellation. Apply temporary layout changes to the main map only on explicit request.
-- Import TMC tables from CSV, TSV and XLSX, keep directed movements distinct, and restore scenarios and saved views. Batch exports must retain image order and restore project state on failure or cancellation.
+- Preview CSV, TSV and XLSX TMC updates before applying. Blanks keep existing values by default, explicit zero is data, and omitted columns are preserved. Keep directed movements distinct and restore scenarios and saved views. Batch exports must retain image order and restore project state on failure or cancellation. PDF previews share the final page images. A4 and A3 use the selected paper size and orientation. Pixel and screen views fit onto A4. Comparison sheets are landscape. Keep the selectable Thai text layer aligned with the visible report, independent of later changes to the map. Named report templates are local to the browser.
 
 ## Important paths
 - App: `index.html`, `script.js`, `style.css`
 - Old-link redirect: `classic/index.html`
 - User guide (Thai): `docs/APP_GUIDE.md`
-- Browser tests: `tests/e2e/` (`run.mjs`, `toolbar.mjs`, `fixtures/`). Suites 01–08 cover core mapping and basemaps, 09–15 cover survey data, GIS, reporting and routing, 16–24 cover TMC, scenarios, mobile controls and export layouts, and 25–28 cover TMC entry and totals, legend placement, basemap fading and pre-export review.
+- Browser tests: `tests/e2e/` (`run.mjs`, `toolbar.mjs`, `fixtures/`). Suites 01–08 cover core mapping and basemaps, 09–15 cover survey data, GIS, reporting and routing, 16–24 cover TMC, scenarios, mobile controls and export layouts, 25–28 cover TMC entry and totals, legend placement, basemap fading and pre-export review, 29–31 cover legend content, TMC import review and PDF reports, and 32–36 cover scenario comparison, movement audits, vector styling, searchable sheets and aligned diagrams. Suites 37–40 exercise the main tools, site plans, survey panels, export cancellation, scenarios and project recovery through the UI.
 - Engineering workflow docs: `docs/development/`
 - v2 source and docs: branch `archive/v2-vite`
 
@@ -73,7 +75,7 @@ npm test
 |---|---|---|
 | Syntax | `node --check script.js` | Yes |
 | Browser suites | `cd tests/e2e && npm test` | Yes |
-| Exported image review | open a paper-size PNG and check icons, labels, legend | For export changes |
+| Exported image review | review a paper-size PNG and rendered PDF pages for icons, labels, legend, page size and numbering | For export changes |
 | Survey workflow | compare individual movements and totals after export and re-import, verify zero and blank handling | For traffic data changes |
 | CI | `.github/workflows/ci.yml` | Yes |
 | Diff hygiene | `git diff --check` | Yes |

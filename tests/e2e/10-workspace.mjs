@@ -31,6 +31,9 @@ try {
     console.log('PASS hide, restore and lock survey pins without dropping data');
     await page.check('#move-labels');
     await page.click('#survey-close');
+    // The filtered fit can still be animating. Finish it before centering
+    // the pin, otherwise its label moves between measurement and pointerdown.
+    await page.waitForSelector('#map .leaflet-zoom-anim', { state: 'detached' });
     await page.evaluate(() => map.setView(markers[0].getLatLng(), 17, { animate: false }));
     const label = page.locator('.pin-label').filter({ hasText: 'TMC-01' });
     const box = await label.boundingBox();
