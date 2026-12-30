@@ -18,13 +18,12 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet" crossorigin="anonymous">
 
-    <!-- Tailwind CSS for styling -->
-    <script src="https://cdn.tailwindcss.com"></script>
-
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/regular/style.css">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/fill/style.css">
     <!-- ?v= forces browsers to fetch new files after each release (GitHub Pages caches 10 minutes). Bump on every release. -->
-    <link rel="stylesheet" href="style.css?v=20261230-10">
+    <link rel="stylesheet" href="style.css?v=20261230-11">
+    <!-- Keep Tailwind last to preserve the existing utility cascade. -->
+    <link rel="stylesheet" href="assets/tailwind/tailwind.min.css?v=20261230-11">
 
 </head>
 <body class="overflow-hidden">
@@ -846,6 +845,7 @@
                     <h4 class="text-lg font-semibold text-gray-800 mb-2">2. เมนูลัด</h4>
                     <p class="help-mouse">คลิกขวาบนแผนที่เพื่อดูพิกัดหรือเพิ่มหมุด คลิกขวาที่หมุด รูปทรง หรือข้อความเพื่อเปิดเมนูของวัตถุนั้น</p>
                     <p class="help-touch">แตะหมุดเพื่อแก้ไขหรือจัดการรัศมี แตะข้อความเพื่อแก้ไข หมุน หรือลบ</p>
+                    <p>ดูหรือคัดลอกพิกัดในเมนูลัดได้ทันที โปรแกรมจะส่งพิกัดไปยัง Nominatim เมื่อกด <b>ค้นหาที่อยู่</b> เท่านั้น</p>
                 </div>
 
                 <div>
@@ -1089,9 +1089,11 @@
 
     <!-- External JavaScript Libraries -->
     <!-- iro.js Color Picker Library -->
-    <script src="https://cdn.jsdelivr.net/npm/@jaames/iro@5"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@jaames/iro@5.5.2/dist/iro.min.js"
+            integrity="sha512-t7NKUD0BGOwrr+K2oaqmlBKlwZxd7CH1VgMtutwnLDfIGGiTk6YuXxxGe0GFxjOeDfoYKhhzwU1lCxBGqfvRRg==" crossorigin="anonymous"></script>
     <!-- html2canvas for exporting image -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" xintegrity="sha512-BNaRQnYJYiPSqHHDb58B0yaPfCu+Wgds8Gp/gU33kqBtgNS4tSPHuGibyoVBL5gI9kDXrd3NBGxuJEoHiUT4DI=" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"
+            integrity="sha512-BNaRQnYJYiPSqHHDb58B0yaPfCu+Wgds8Gp/gU33kqBtgNS4tSPHuGibyoeqMV/TJlSKda6FXzoEyYGjTe+vXA==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
     <!-- High-resolution report export (browser-native rendering; html2canvas stays for screen export) -->
     <script src="https://cdn.jsdelivr.net/npm/modern-screenshot@4.7.0/dist/index.js"></script>
     <!-- LeafletJS JavaScript library -->
@@ -1102,7 +1104,7 @@
          (The former leaflet-geometryutil@0.10.1/dist/... URL does not exist and always returned 404.) -->
 
     <!-- Link to your custom JS file. 'defer' makes it run after the HTML is parsed. -->
-    <script src="script.js?v=20261230-10" defer></script>
+    <script src="script.js?v=20261230-11" defer></script>
 
 </body>
 </html>
