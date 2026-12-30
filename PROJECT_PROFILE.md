@@ -38,18 +38,21 @@ npm install
 npx playwright install chromium
 npm test
 ```
-`npm test` serves the repository root on 127.0.0.1:8765 and runs suites `01`–`41` in order. Each run creates its own `tests/e2e/.output/run-*` directory. Keep screenshots, demonstration files and review exports under `output/` out of commits.
+`npm test` serves the repository root on 127.0.0.1:8765 and runs suites `01`–`45` in order. Each run creates its own `tests/e2e/.output/run-*` directory. Keep screenshots, demonstration files and review exports under `output/` out of commits.
 
 ## Architecture / invariants
 - One page, one script. Leaflet layers (`markers`, `drawnItems`) and survey state use `serializeProject()` / `loadProject()` for files, autosave and undo/redo. File and autosave reads go through `openSavedProject()` to guard against unrelated JSON and roll back incomplete loads.
 - Project file format v2: `markers[]` (labelText, markerColor, pointType, code, latlng, radii) and `shapes[]` (text, arrow, circle, geojson). `drawnShapes` GeoJSON is also written for GIS use. Files from the original tool (no `shapes`) must still open, with arrows re-paired.
 - Survey point types and code prefixes live in `SURVEY_TYPES`; both TMC types share numbering.
+- Optional `pinId` links a pin and its TMC diagram across scenarios, independently of editable codes. A unique legacy TMC pin and unlinked diagram can be matched by coordinates. Moving the pin preserves counts and offsets.
+- Decode delimited point, flow and TMC files as strict UTF-8 first, falling back to Windows-874 for legacy Thai tables.
 - Optional `survey` data includes layer visibility, pin locking, traffic flows, stored routes, TMC diagrams, movement colors, balance checks, scenarios, saved views and the embedded plan. Existing v2 files without these fields must open.
 - Keep TMC movement indices stable for existing four-arm data. Distinguish zero from a blank count. A scenario has its own counts and flows. Saved report views may override the layout without moving the survey coordinates. The optional `survey.legendLayout` and `views[].legendLayout` store placement, style, entry order and captions. Frame counts use geographic anchors.
 - TMC `excluded` holds numeric movement slots. Excluded movements retain raw counts but do not draw arrows, contribute to flow totals or count as missing. Flag positive counts on these movements. Audit only explicit directed balance links. Scenario comparisons require matching geometry, coordinates, directions and ID. Compare only complete base counts for the requested period. A zero baseline has no percentage change.
 - A per-diagram `layoutLocked` flag protects size and pixel offsets independently of the automatic layout preference. The map and saved views retain optional `layout.vectorStyle` overrides. Restore original provider layers and credits when resetting or switching maps.
 - All user, file, geocoder and CSV text is escaped before it reaches HTML.
 - Autosave key `map-tools-classic:autosave` in localStorage. Retry failed writes and preserve unreadable backups on startup. The latest unreadable original is copied to `map-tools-classic:autosave:recovery` before replacing it with a new project. The report template uses a separate key, `map-tools-classic:report-template`.
+- Large autosaved plan images use the `plans` object store in the IndexedDB database named after the autosave key. Publish `survey.plan.imageKey` only after the transaction commits. Resolve it only during browser recovery. Downloaded JSON always embeds the complete `src`.
 - Use Web Locks where available to keep one autosave writer per origin. Compare the stored value with the last read or successful write before replacing or clearing it. On conflict, pause automatic writes until reload and allow a JSON download of the current tab.
 - Undo/redo uses whole-project snapshots (100 steps, in memory only).
 - Paper export resizes the map container onto the on-screen frame, captures, then restores the exact view (`setView … reset: true`).
@@ -69,6 +72,7 @@ npm test
 - User guide (Thai): `docs/APP_GUIDE.md`
 - Browser tests: `tests/e2e/` (`run.mjs`, `toolbar.mjs`, `fixtures/`). Suites 01–08 cover core mapping and basemaps, 09–15 cover survey data, GIS, reporting and routing, 16–24 cover TMC, scenarios, mobile controls and export layouts, 25–28 cover TMC entry and totals, legend placement, basemap fading and pre-export review, 29–31 cover legend content, TMC import review and PDF reports, and 32–36 cover scenario comparison, movement audits, vector styling, searchable sheets and aligned diagrams. Suites 37–40 exercise the main tools, site plans, survey panels, export cancellation, scenarios and project recovery through the UI.
 - Suite 41 covers delimited traffic counts, untrusted radius IDs and cross-tab autosave conflicts.
+- Suites 42–45 cover TMC pin movement, Thai tables, large plan recovery and the browser layout count for 400 labels.
 - Engineering workflow docs: `docs/development/`
 - v2 source and docs: branch `archive/v2-vite`
 
@@ -89,7 +93,7 @@ npm test
 
 ## Current known limitations / risks
 - Depends on external CDNs, tile providers (OSM, Esri, OpenTopoMap, OSM France), OpenFreeMap, VersaTiles, Nominatim and Valhalla. Tests need network access. Routing suites intercept Valhalla, so they do not prove service availability.
-- Local storage is scoped to the browser and origin. Embedded plans can exceed the quota. Download a project JSON for a portable backup.
+- Browser storage is scoped to the browser and origin. Restricted storage or exhausted quotas can still prevent autosave. Download a project JSON for a portable backup.
 - Raster basemaps are upscaled in high-DPI exports; vector basemaps stay sharp.
 - Vector basemaps need WebGL.
 - Undo history is lost on reload.

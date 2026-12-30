@@ -155,14 +155,14 @@ try {
     assert.equal((await state()).survey.active, 'สำเนา');
     // A slow local read must not overwrite the next scenario's paste box.
     await page.evaluate(() => {
-        File.prototype.text = () => new Promise(resolve => { window.finishRead = resolve; });
+        File.prototype.arrayBuffer = () => new Promise(resolve => { window.finishRead = resolve; });
     });
     await page.setInputFiles('#tmc-file', { name: 'late.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
     await page.waitForFunction(() => !!window.finishRead);
     await page.evaluate(() => {
         getEl('case-select').value = 'ปัจจุบัน';
         getEl('case-select').dispatchEvent(new Event('change'));
-        window.finishRead('id,from,to,am\n1,N,S,999');
+        window.finishRead(new TextEncoder().encode('id,from,to,am\n1,N,S,999').buffer);
     });
     assert.equal(await page.inputValue('#tmc-source'), '');
     assert.equal(await page.textContent('#tmc-feedback'), '');

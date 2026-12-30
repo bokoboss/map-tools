@@ -389,6 +389,18 @@ function resetRadiusForm() {
 }
 
 // --- Permanent labels beside pins (code bold + name); hidden with the label toggle ---
+// Leaflet 1.9 measures each tooltip immediately after inserting it. Our labels
+// always point right, so CSS can centre them without forcing layout per pin.
+const PinLabel = L.Tooltip.extend({
+    _setPosition(pos) {
+        const el = this.getElement();
+        el.classList.add('leaflet-tooltip-right');
+        L.DomUtil.setPosition(el, pos.add(L.point(this.options.offset)).add(this._getAnchor()));
+        // Keep Leaflet's zoom transform and include centring in html2canvas.
+        el.style.transform = (L.Browser.any3d ? el.style.transform : '') + ' translateY(-50%)';
+    }
+});
+
 function refreshMarkerLabel(marker) {
     marker.getElement()?.setAttribute('aria-label', displayName(marker) || SURVEY_TYPES[marker.pointType].label);
     renderPin(marker);
@@ -396,10 +408,11 @@ function refreshMarkerLabel(marker) {
     const code = marker.code ? `<b>${escapeHtml(marker.code)}</b>` : '';
     const name = marker.labelText ? escapeHtml(marker.labelText) : '';
     if (!code && !name) return;
-    marker.bindTooltip(code && name ? `${code} ${name}` : (code || name), {
+    const label = new PinLabel({
         permanent: true, direction: 'right', className: ['tmc_signal', 'mb'].includes(marker.pointType) ? 'pin-label tall-pin-label' : 'pin-label', interactive: false,
         offset: labelOffsetFor(marker) || [0, 0]
     });
+    marker.bindTooltip(label.setContent(code && name ? `${code} ${name}` : (code || name)));
 }
 
 function applyLabelVisibility() {
@@ -1017,12 +1030,17 @@ function addLayerContextMenu(layer) {
 
 
 // --- Save/Load/Export Logic ---
+function validPinId(id) {
+    return typeof id === 'string' && /^[a-zA-Z0-9-]{1,80}$/.test(id);
+}
+
 function createMarkerFromData(data) {
     const pointType = normalizeType(data.pointType);
     const newMarker = L.marker(data.latlng, { draggable: true, icon: iconForMarkerData(pointType, data.markerColor) }).addTo(map);
     newMarker.labelText = data.labelText;
     newMarker.markerColor = data.markerColor;
     newMarker.pointType = pointType;
+    newMarker.pinId = data.pinId;
     newMarker.code = pointType === 'general' ? '' : String(data.code || '');
     newMarker.radii = data.radii || [];
     newMarker.labelOffset = pixelOffset(data.labelOffset);
@@ -1045,14 +1063,18 @@ function createMarkerFromData(data) {
     refreshMarkerLabel(newMarker);
     if (document.getElementById('empty-hint')) updateEmptyState();
     
-    newMarker.on('dragstart', e => e.target.closePopup());
+    newMarker.on('dragstart', () => {
+        if (historyTimer !== null) recordHistory();
+        newMarker.closePopup();
+        tmc.followPin(newMarker);
+    });
     newMarker.on('drag', e => drawCirclesForMarker(e.target));
     
     addLayerContextMenu(newMarker);
     newMarker.on('click', () => {
         if (tmc.placing) {
             newMarker.closePopup();
-            tmc.place(newMarker.getLatLng(), newMarker.labelText || newMarker.code);
+            tmc.forPin(newMarker);
             return;
         }
         if (routingActive()) {
@@ -1172,6 +1194,7 @@ function serializeProject() {
             labelText: marker.labelText,
             markerColor: marker.markerColor,
             pointType: marker.pointType || 'general',
+            ...(marker.pinId && { pinId: marker.pinId }),
             code: marker.code || '',
             labelOffset: marker.labelOffset,
             ...(marker.labelLocked && { labelLocked: true }),
@@ -1257,8 +1280,14 @@ function loadProject(data, { fitView = false } = {}) {
     clearMap();
     restoreSurveyState(data.survey);
     if (Array.isArray(data.markers)) {
+        const pinIds = new Set(), duplicates = new Set();
+        for (const { pinId } of data.markers) {
+            if (pinIds.has(pinId)) duplicates.add(pinId);
+            if (validPinId(pinId)) pinIds.add(pinId);
+        }
         data.markers.forEach(markerData => {
             createMarkerFromData({
+                pinId: pinIds.has(markerData.pinId) && !duplicates.has(markerData.pinId) ? markerData.pinId : undefined,
                 labelText: String(markerData.labelText ?? ''),
                 markerColor: safeColor(markerData.markerColor, '#2563eb'),
                 pointType: normalizeType(markerData.pointType),
@@ -1449,13 +1478,72 @@ function autosavePayload(data) {
     return JSON.stringify({ ...data, savedAt: undefined, view: undefined });
 }
 
-function autosaveNow() {
-    if (study.busy || autosavePaused || waitingForLock) return;
+// A 5 MiB image becomes nearly 7 MiB in base64. Store large images separately
+// and publish a new reference only after the image transaction has committed.
+// Project files, the map and history always keep the original embedded image.
+let savedImage = null, writingImage = false, readingImage = false;
+function planStore(mode, action) {
+    return new Promise((resolve, reject) => {
+        const request = indexedDB.open(AUTOSAVE_KEY, 1);
+        request.onupgradeneeded = () => request.result.createObjectStore('plans', { autoIncrement: true });
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+            const db = request.result;
+            try {
+                const tx = db.transaction('plans', mode);
+                const operation = action(tx.objectStore('plans'));
+                tx.oncomplete = () => resolve(operation.result);
+                tx.onabort = () => reject(tx.error);
+            } catch (error) {
+                reject(error);
+            } finally {
+                db.close();
+            }
+        };
+    });
+}
+
+function discardImage(key) {
+    // A cleanup failure must never invalidate a successful save.
+    planStore('readwrite', store => store.delete(key)).catch(() => {});
+}
+
+async function writePlanImage(src) {
+    if (writingImage) return;
+    writingImage = true;
+    const previousStatus = saveStatus.textContent;
+    const pending = 'กำลังบันทึกภาพผัง…';
+    saveStatus.textContent = pending;
+    try {
+        const key = await planStore('readwrite', store => store.add(src));
+        // Re-read the live project and recheck the tab conflict guard. An
+        // undo, replacement or a newer write may have happened in the meantime.
+        if (planOverlay.data?.src === src) autosaveNow({ src, key });
+        if (savedImage?.key !== key) discardImage(key);
+    } catch {
+        if (!autosavePaused && planOverlay.data?.src === src) autosaveFailed();
+    } finally {
+        writingImage = false;
+        if (saveStatus.textContent === pending) saveStatus.textContent = previousStatus;
+        if (planOverlay.data?.src !== src) autosaveNow();
+    }
+}
+
+function referenceImage(data, image) {
+    data.survey.plan = { ...data.survey.plan, src: undefined, imageKey: image.key };
+}
+
+function autosaveNow(prepared = null) {
+    if (study.busy || autosavePaused || waitingForLock || readingImage) return;
     try {
         const data = serializeProject();
         const emptyMap = data.markers.length === 0 && data.shapes.length === 0 && !flows.length && !tmc.count && !data.survey.tmcColors && !study.hasData();
         if (emptyMap && preserveUnreadBackup) return;
         const isEmpty = emptyMap && !data.survey.layout.baseFade && !data.survey.layout.vectorStyle && !data.survey.legendLayout;
+        const src = data.survey.plan?.src;
+        const image = src && savedImage?.src === src ? savedImage : prepared;
+        if (image) referenceImage(data, image);
+        else if (src?.length >= 5 * 1024 * 1024) return writePlanImage(src);
         const payload = isEmpty ? '' : autosavePayload(data);
         if (payload === lastAutosave && saveWarning.hidden) return;
         // Storage notifications can arrive after a timer or beforeunload.
@@ -1469,7 +1557,16 @@ function autosaveNow() {
         }
         const next = isEmpty ? null : JSON.stringify(data);
         if (isEmpty) localStorage.removeItem(AUTOSAVE_KEY);
-        else localStorage.setItem(AUTOSAVE_KEY, next);
+        else {
+            try {
+                localStorage.setItem(AUTOSAVE_KEY, next);
+            } catch (error) {
+                if (!image && src && error.name === 'QuotaExceededError') return writePlanImage(src);
+                throw error;
+            }
+        }
+        if (savedImage && savedImage !== image) discardImage(savedImage.key);
+        savedImage = image;
         storedAutosave = next;
         lastAutosave = payload;
         unreadBackup = null;
@@ -1478,19 +1575,24 @@ function autosaveNow() {
         saveWarning.hidden = true;
         saveStatus.textContent = isEmpty ? '' :
             `บันทึกในเบราว์เซอร์ล่าสุด ${new Date(data.savedAt).toLocaleTimeString('th-TH')}`;
-    } catch (err) {
-        // With a new unsaved project, the warning must back up the current
-        // work. The original stays available separately in the file menu.
-        if (unreadBackup != null) {
-            recoveryButton.hidden = false;
-            backupButton.textContent = 'ดาวน์โหลดงานปัจจุบัน';
-            backupButton.onclick = () => saveProjectBtn.click();
-        }
-        reportSaveFailure('บันทึกอัตโนมัติไม่สำเร็จ กำลังลองอีกครั้ง');
+    } catch {
+        autosaveFailed();
     }
 }
 
-function restoreAutosave() {
+function autosaveFailed() {
+    // With a new unsaved project, the warning must back up the current
+    // work. The original stays available separately in the file menu.
+    if (unreadBackup != null) {
+        recoveryButton.hidden = false;
+        backupButton.textContent = 'ดาวน์โหลดงานปัจจุบัน';
+        backupButton.onclick = () => saveProjectBtn.click();
+    }
+    saveStatus.textContent = '';
+    reportSaveFailure('บันทึกอัตโนมัติไม่สำเร็จ กำลังลองอีกครั้ง');
+}
+
+async function restoreAutosave() {
     let raw = null;
     // Do not erase an unreadable backup just because the initial map is empty.
     preserveUnreadBackup = true;
@@ -1509,9 +1611,25 @@ function restoreAutosave() {
     }
     try {
         const data = JSON.parse(raw);
+        const plan = data.survey?.plan;
+        const key = plan?.imageKey;
+        const fromStore = plan?.src == null && Number.isSafeInteger(key) && key > 0;
+        if (fromStore) {
+            readingImage = document.body.inert = true;
+            try {
+                plan.src = await planStore('readonly', store => store.get(key));
+            } finally {
+                readingImage = document.body.inert = false;
+            }
+        }
         openSavedProject(data);
         preserveUnreadBackup = false;
-        lastAutosave = autosavePayload(serializeProject());
+        const restored = serializeProject();
+        if (fromStore) {
+            savedImage = { key, src: plan.src };
+            referenceImage(restored, savedImage);
+        }
+        lastAutosave = autosavePayload(restored);
         const when = data.savedAt ? new Date(data.savedAt).toLocaleString('th-TH') : '';
         saveStatus.textContent = when ? `บันทึกในเบราว์เซอร์ล่าสุด ${when}` : '';
         showToast(`กู้คืนงานล่าสุดในเบราว์เซอร์แล้ว${when ? ' (' + when + ')' : ''}`);
@@ -1846,11 +1964,7 @@ function positionPin(marker, offset) {
 }
 function stylePinLabel(marker, tooltip) {
     const label = tooltip?.getElement(), arranged = !!pinOffsetFor(marker);
-    if (label && label.classList.contains('arranged') !== arranged) {
-        label.classList.toggle('arranged', arranged);
-        // Leaflet centres tooltips using their height at the last update.
-        tooltip.update();
-    }
+    label?.classList.toggle('arranged', arranged);
 }
 function labelOffsetFor(marker) {
     return exportLayout ? exportLayout.offsets.get(marker) : marker.labelOffset;
@@ -3968,6 +4082,17 @@ function confirmDuplicateCodes(duplicates) {
     });
 }
 
+// Excel's legacy Thai CSV has no encoding marker. Prefer valid UTF-8
+// (including BOM) and decode the original bytes again only on failure.
+async function readTableText(file) {
+    const bytes = await file.arrayBuffer();
+    try {
+        return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+        return new TextDecoder('windows-874', { fatal: true }).decode(bytes);
+    }
+}
+
 async function importPointsCsv(text) {
     const rows = parseCsv(text);
     if (rows.length < 2) { showToast('ไฟล์ CSV ไม่มีข้อมูล'); return; }
@@ -4027,16 +4152,12 @@ async function importPointsCsv(text) {
 
 const importCsvInput = getEl('import-csv-input');
 getEl('import-csv-btn').addEventListener('click', () => importCsvInput.click());
-importCsvInput.addEventListener('change', (event) => {
+importCsvInput.addEventListener('change', async event => {
     const file = event.target.files[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async e => {
-        try { await importPointsCsv(String(e.target.result)); }
-        catch (err) { console.error(err); showToast('อ่านไฟล์ CSV ไม่สำเร็จ'); }
-    };
-    reader.readAsText(file, 'utf-8');
     importCsvInput.value = '';
+    try { await importPointsCsv(await readTableText(file)); }
+    catch (err) { console.error(err); showToast('อ่านไฟล์ CSV ไม่สำเร็จ'); }
 });
 
 // --- KML export (Google Earth / Google My Maps) ---
@@ -4796,7 +4917,7 @@ getEl('flow-file').onchange = async event => {
     if (!file) return;
     event.target.value = '';
     try {
-        flowSource.value = await file.text();
+        flowSource.value = await readTableText(file);
         flowError.textContent = '';
     } catch {
         flowError.textContent = 'อ่านไฟล์ไม่ได้ โปรดเลือกไฟล์ CSV อีกครั้ง';
@@ -5851,7 +5972,7 @@ const tmc = (() => {
     const countKeys = ['am', 'pm'].flatMap(t => [...keys(t, 'project'), ...keys(t, 'construction').slice(1)]);
     const pane = map.createPane('tmcPane');
     pane.style.zIndex = 660;
-    let draft, initialDraft, activeLeg, placement = false;
+    let draft, draftPin, initialDraft, activeLeg, placement = false;
     // Invalid text belongs to the editor only. The diagram always reads the
     // last valid count, even when rotating a road rebuilds the input table.
     const invalidCounts = new Map();
@@ -5881,6 +6002,7 @@ const tmc = (() => {
         });
         return {
             id, point: latLngPlain(point), name: String(row.name ?? '').slice(0, 48),
+            ...(validPinId(row.pinId) && { pinId: row.pinId }),
             offset: pixelOffset(offset) || [210, -100],
             ...(row.positionLocked === true && { positionLocked: true }),
             ...(row.layoutLocked === true && { layoutLocked: true }),
@@ -6730,7 +6852,9 @@ const tmc = (() => {
                 const point = previous?.point ?? {};
                 const lat = get('lat') || point.lat, lng = get('lng') || point.lng;
                 if (lat == null || lng == null || !parseLatLng(lat + ',' + lng)) fail('ตรวจพิกัด lat, lng ของแยก');
-                pending.set(id, normalize({ ...previous, id, point: { lat: +lat, lng: +lng } }));
+                const row = normalize({ ...previous, id, point: { lat: +lat, lng: +lng } });
+                if (row.pinId && !L.latLng(point).equals(row.point)) delete row.pinId;
+                pending.set(id, row);
             }
             const d = pending.get(id);
             for (const k of ['lat', 'lng']) config(k);
@@ -6999,7 +7123,7 @@ const tmc = (() => {
                     rows.push(cells.join(','));
                 });
                 text = rows.join('\n');
-            } else text = await file.text();
+            } else text = await readTableText(file);
             if (current()) source.value = text;
             return 'อ่านไฟล์แล้ว กดตรวจตารางก่อนนำเข้า';
         });
@@ -7809,7 +7933,8 @@ const tmc = (() => {
         });
     }
 
-    function edit(data) {
+    function edit(data, pin = null) {
+        draftPin = pin;
         draft = normalize(data);
         initialDraft = draftSnapshot();
         invalidCounts.clear();
@@ -7843,6 +7968,10 @@ const tmc = (() => {
             return;
         }
         draft.name = draft.name.trim();
+        if (draftPin) {
+            draft.pinId = pinIdFor(draftPin);
+            draft = normalize(draft);
+        }
         editor.close();
         closeSurveyTools();
         saveChange(draft, draft.id);
@@ -7864,7 +7993,7 @@ const tmc = (() => {
         updateEmptyState();
     }
 
-    function place(point, name = '') {
+    function place(point, name = '', pin = null) {
         if (!placement) return;
         cancelPlacement();
         let id = 1;
@@ -7875,7 +8004,7 @@ const tmc = (() => {
         const center = L.point(Math.max(size / 2, Math.min(view.x - size / 2, p.x + (p.x < view.x / 2 ? 1 : -1) * (size / 2 + 60))),
             Math.max(size * .56, Math.min(view.y - size / 2, p.y + (p.y < view.y / 2 ? 1 : -1) * (size / 2 + 50))));
         edit({ id, point, name, size, offset: [center.x - p.x, center.y - p.y],
-            style: last?.style, period: last?.period, extra: last?.extra });
+            style: last?.style, period: last?.period, extra: last?.extra }, pin);
     }
 
     getEl('tmc-add').onclick = () => {
@@ -7891,6 +8020,50 @@ const tmc = (() => {
     map.on('contextmenu', cancelPlacement);
     map.on('click', e => place(e.latlng));
 
+    function pinIdFor(marker) {
+        return marker.pinId ??= crypto.getRandomValues(new Uint32Array(4)).join('-');
+    }
+
+    // Older projects only have coordinates. Never guess between overlapping
+    // pins or independent diagrams, or transfer an existing link by proximity.
+    function diagramFor(marker, rows) {
+        if (marker.pinId) {
+            const linked = rows.filter(row => row?.pinId === marker.pinId);
+            if (linked.length) return linked.length === 1 ? linked[0] : null;
+        }
+        const point = marker.getLatLng();
+        const isTmc = pin => SURVEY_TYPES[pin.pointType].prefix === 'TMC';
+        if (!isTmc(marker) || markers.some(m => m !== marker && isTmc(m) && point.equals(m.getLatLng()))) return null;
+        const matches = rows.filter(row => !row?.pinId && Number.isFinite(row?.point?.lat) &&
+            Number.isFinite(row.point.lng) && point.equals(row.point));
+        return matches.length === 1 ? matches[0] : null;
+    }
+
+    function followPin(marker) {
+        const active = diagramFor(marker, tmc.serialize());
+        const group = active && records.get(active.id);
+        const rows = study.serialize().scenarios.map(({ state }) =>
+            Array.isArray(state?.tmc) && diagramFor(marker, state.tmc)).filter(Boolean);
+        if (active) rows.push(active);
+        if (!rows.length) return;
+        const move = () => {
+            const point = latLngPlain(marker.getLatLng());
+            for (const row of rows) {
+                row.pinId = pinIdFor(marker);
+                row.point = point;
+            }
+            group?.target.setLatLng(point);
+            group?.bubble.setLatLng(point);
+        };
+        marker.on('drag', move);
+        marker.once('dragend', () => {
+            marker.off('drag', move);
+            drawBalances();
+            recordHistory();
+            autosaveNow();
+        });
+    }
+
     return {
         get count() { return records.size; },
         get placing() { return !!placement; },
@@ -7899,14 +8072,16 @@ const tmc = (() => {
             return defaultsSelected() ? undefined : { in: inColor.value, out: outColor.value };
         },
         cancelPlacement, endSizing, openSizing, place, legend, normalize, restoreColors, armName, missingBase, openMovement, resetTable,
-        comparison,
+        comparison, followPin,
         slot, isExcluded, restrictedVolumes,
         forPin(marker) {
-            const point = marker.getLatLng();
-            const record = Array.from(records.values()).find(r => point.equals(r.data.point));
-            if (record) return edit(record.data);
+            const row = diagramFor(marker, tmc.serialize());
+            if (row) {
+                cancelPlacement();
+                return edit(row, marker);
+            }
             placement = true;
-            place(point, marker.labelText || marker.code);
+            place(marker.getLatLng(), marker.labelText || marker.code, marker);
         },
         get links() { return links; },
         checkBounds(check) {
@@ -8236,8 +8411,8 @@ const study = (() => {
             ...(activeLegendLayout() && { legendLayout: activeLegendLayout() }),
             north: exportNorth.checked, scale: exportScale.checked, expanded: reportTemplate.open,
             layout: { ...activeLayout() },
-            bubbles: tmc.serialize().map(({ id, point, offset, badgeOffset, size, positionLocked, layoutLocked }) =>
-                ({ id, point, offset, size, ...(badgeOffset && { badgeOffset }), ...(positionLocked && { positionLocked }),
+            bubbles: tmc.serialize().map(({ id, pinId, point, offset, badgeOffset, size, positionLocked, layoutLocked }) =>
+                ({ id, ...(pinId && { pinId }), point, offset, size, ...(badgeOffset && { badgeOffset }), ...(positionLocked && { positionLocked }),
                     ...(layoutLocked && { layoutLocked }) })),
             labelsAt: markers.map(m => {
                 const offset = labelOffsetFor(m), pinOffset = pinOffsetFor(m);
@@ -8312,7 +8487,8 @@ const study = (() => {
         if (Array.isArray(view.bubbles)) for (const item of view.bubbles) if (item?.point) offsets.set(item.id, item);
         const rows = tmc.serialize().map(row => {
             const layout = offsets.get(row.id);
-            const same = layout && row.point.lat === layout.point.lat && row.point.lng === layout.point.lng;
+            const same = layout && (layout.pinId ? row.pinId === layout.pinId :
+                row.point.lat === layout.point.lat && row.point.lng === layout.point.lng);
             return { ...row, ...(same ? { size: layout.size, offset: layout.offset, badgeOffset: layout.badgeOffset,
                 positionLocked: layout.positionLocked, layoutLocked: layout.layoutLocked } : {}), period: time || row.period };
         });
@@ -9023,12 +9199,22 @@ getEl('arrange-map').onclick = () => arrangeSurvey(false);
 getEl('arrange-frame').onclick = () => arrangeSurvey(true, true);
 
 // --- Restore last session and keep autosaving ---
-study.restore({});
-restoreAutosave();
-claimAutosave();
-applyLabelVisibility();
-updateEmptyState();
-recordHistory();
-autosaveNow();
-setInterval(autosaveNow, 2000);
-window.addEventListener('beforeunload', autosaveNow);
+async function startProject() {
+    study.restore({});
+    claimAutosave();
+    await restoreAutosave();
+    if (autosavePaused) pauseAutosave();
+    applyLabelVisibility();
+    updateEmptyState();
+    recordHistory();
+    autosaveNow();
+    setInterval(autosaveNow, 2000);
+}
+startProject();
+window.addEventListener('beforeunload', event => {
+    autosaveNow();
+    if (writingImage) {
+        event.preventDefault();
+        event.returnValue = true;
+    }
+});
