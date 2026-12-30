@@ -41,9 +41,12 @@ for (const [w, h] of [[1280, 800], [375, 812]]) {
   check(`${tag} radius added from panel`, await p.evaluate(() => markers[0].radii.some(r => r.distance === 150)));
   await p.click('#close-radius-modal-btn'); await p.waitForTimeout(200);
   check(`${tag} highlight cleared on close`, await p.evaluate(() => !document.querySelector('.is-editing')));
-  // Esc cancels an open editor without saving
+  // Escape protects edited fields until discard is confirmed.
   await p.evaluate(() => startEdit(L.Util.stamp(markers[1]))); await p.fill('#pin-label-input', 'ไม่บันทึก'); await p.keyboard.press('Escape');
-  check(`${tag} Esc cancels without saving`, !(await p.isVisible('#pin-modal')) && await p.evaluate(() => markers[1].labelText) !== 'ไม่บันทึก');
+  check(`${tag} Esc keeps draft until confirmed`, await p.isVisible('#action-confirm') && await p.inputValue('#pin-label-input') === 'ไม่บันทึก');
+  await p.click('#action-confirm [value=accept]');
+  await p.waitForSelector('#pin-modal', { state: 'hidden' });
+  check(`${tag} confirmed discard closes without saving`, !(await p.isVisible('#pin-modal')) && await p.evaluate(() => markers[1].labelText) !== 'ไม่บันทึก');
   check(`${tag} no page errors`, errs.length === 0, errs.join(' | '));
   await ctx.close();
 }

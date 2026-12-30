@@ -150,6 +150,8 @@ try {
     await page.keyboard.press('Escape');
     assert.equal(await page.inputValue('#pin-label-input'), 'ฉบับร่าง');
     await click('#cancel-pin-btn');
+    await click('#action-confirm [value=accept]');
+    await page.waitForSelector('#pin-modal', { state: 'hidden' });
     assert.equal((await state()).markers[0].labelText, 'จุด A');
     await click(pin);
     await click('[data-pin=edit]');
@@ -247,7 +249,7 @@ try {
     await page.waitForFunction(() => markers.at(-1).labelText === 'ทางเข้า <ชื่อ>');
     assert.deepEqual((await state()).markers.map(m => m.labelText), ['จุด A', 'สนาม 1', 'ลาน <ชื่อ>', 'ทางเข้า <ชื่อ>']);
     await search('ไม่มีผล');
-    await page.waitForFunction(() => document.querySelector('#search-results').textContent === 'ไม่พบผลลัพธ์');
+    await page.waitForFunction(() => document.querySelector('#search-status').textContent === 'ไม่พบผลลัพธ์');
     assert.equal((await state()).markers[1].code, 'MB-18');
     assert.equal((await state()).markers[2].radii[0].distance, 75);
     await search('13.75, 100.57');

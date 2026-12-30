@@ -100,6 +100,7 @@ try {
 
     await page.setViewportSize({ width: 320, height: 700 });
     await click('export-image-btn');
+    await click('export-collapse');
     await page.evaluate(() => map.panBy([1600, 0], { animate: false }));
     assert.equal(await frameKey.count(), 0);
     await edit(true);

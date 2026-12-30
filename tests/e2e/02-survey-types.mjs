@@ -36,6 +36,8 @@ await p.evaluate(() => startEdit(L.Util.stamp(markers[6])));
 await p.selectOption('#pin-type-select', 'mb');
 check('edit to MB gives MB-02', await p.inputValue('#pin-code-input') === 'MB-02');
 await p.keyboard.press('Escape');
+await p.click('#action-confirm [value=accept]');
+await p.waitForSelector('#pin-modal', { state: 'hidden' });
 await p.evaluate(() => startEdit(L.Util.stamp(markers[0])));
 check('edit keeps code', await p.inputValue('#pin-code-input') === 'TMC-01' && await p.inputValue('#pin-type-select') === 'tmc_signal');
 await p.keyboard.press('Escape');

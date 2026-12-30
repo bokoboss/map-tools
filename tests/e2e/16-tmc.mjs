@@ -257,8 +257,13 @@ try {
     await page.waitForSelector('#tmc-editor', { state: 'hidden' });
     assert.deepEqual(await state(), both);
     await page.locator('#tmc-list button', { hasText: 'แก้ไข' }).first().click();
-    page.once('dialog', dialog => dialog.accept());
     await click('tmc-delete');
+    await page.keyboard.press('Escape');
+    assert.ok(await page.isVisible('#tmc-editor'));
+    assert.deepEqual(await state(), both);
+    await click('tmc-delete');
+    await page.click('#action-confirm [value=accept]');
+    await page.waitForSelector('#tmc-editor', { state: 'hidden' });
     assert.equal((await state()).length, 1);
     await page.keyboard.press('Control+z');
     assert.deepEqual(await state(), both);

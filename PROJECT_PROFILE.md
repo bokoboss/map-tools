@@ -38,7 +38,7 @@ npm install
 npx playwright install chromium
 npm test
 ```
-`npm test` serves the repository root on 127.0.0.1:8765 and runs suites `01`–`47` in order. Each run creates its own `tests/e2e/.output/run-*` directory. Keep screenshots, demonstration files and review exports under `output/` out of commits.
+`npm test` serves the repository root on 127.0.0.1:8765 and runs suites `01`–`50` in order. Each run creates its own `tests/e2e/.output/run-*` directory. Keep screenshots, demonstration files and review exports under `output/` out of commits.
 
 ## Architecture / invariants
 - One page, one script. Leaflet layers (`markers`, `drawnItems`) and survey state use `serializeProject()` / `loadProject()` for files, autosave and undo/redo. File and autosave reads go through `openSavedProject()` to guard against unrelated JSON and roll back incomplete loads.
@@ -76,6 +76,7 @@ npm test
 - Suite 41 covers delimited traffic counts, untrusted radius IDs and cross-tab autosave conflicts.
 - Suites 42–45 cover TMC pin movement, Thai tables, large plan recovery and the browser layout count for 400 labels.
 - Suites 46–47 check basemap recovery, storage and WebGL failures, stale layer requests and the lifecycle of temporary search pins. Suite 34 also checks restored vector styling and lazy loading after the user switches back to raster.
+- Suites 48–50 cover MB symbol consistency, draft protection, pin movement, text and shape actions, keyboard and touch controls, compact export and ambiguous search results.
 - Engineering workflow docs: `docs/development/`
 - v2 source and docs: branch `archive/v2-vite`
 

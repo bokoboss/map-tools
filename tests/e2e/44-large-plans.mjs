@@ -19,11 +19,12 @@ const page = await browser.newPage();
 page.setDefaultTimeout(15000);
 const errors = [];
 page.on('pageerror', error => errors.push(error.message));
-page.on('dialog', dialog => dialog.accept());
 const stored = () => page.evaluate(() => localStorage.getItem(AUTOSAVE_KEY));
 async function upload(size) {
+    const replacing = await page.evaluate(() => !!planOverlay.data);
     const name = size + '.png';
     await page.setInputFiles('#plan-file', { name, mimeType: 'image/png', buffer: planPng(size) });
+    if (replacing) await page.click('#action-confirm [value=accept]');
     await page.waitForFunction(n => planOverlay.data?.name === n, name);
 }
 async function waitSaved(name) {

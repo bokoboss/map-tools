@@ -98,11 +98,11 @@ try {
     assert.equal(await page.inputValue('#comparison-before'),'ทางเลือกใหม่');
     await shot('comparison-mobile');
     await page.tap('#comparison-close');
-    page.once('dialog',d=>d.dismiss());
     await click('case-delete');
+    await page.click('#action-confirm [value=cancel]');
     assert.equal((await data()).scenarios.length,2);
-    page.once('dialog',d=>d.accept());
     await click('case-delete');
+    await page.click('#action-confirm [value=accept]');
     assert.equal((await data()).scenarios.length,1);
     assert.ok(await page.isDisabled('#case-delete'));
     await click('survey-close');

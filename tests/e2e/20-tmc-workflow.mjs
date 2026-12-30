@@ -176,6 +176,7 @@ try {
     console.log('PASS packed mobile bubbles inside viewport, clear of controls, single undo and redo');
 
     await click('export-image-btn');
+    await click('export-collapse');
     await page.selectOption('#export-paper', 'square');
     await click('export-collapse');
     await click('arrange-frame');
