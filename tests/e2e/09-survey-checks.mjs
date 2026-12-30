@@ -41,6 +41,9 @@ try {
     // Syntactically valid JSON can still be a different file or a partial project.
     const rejected = [
         { type: 'FeatureCollection', features: [] },
+        { type: 'FeatureCollection', features: [], markers: [], shapes: [] },
+        { name: 'Other application', markers: [] },
+        { shapes: [] },
         { markers: [{ latlng: { lat: 13, lng: 100 } }, { latlng: null }] },
         { markers: [], version: 99 },
         { markers: [], survey: { tmc: [{ id: 1, point: { lat: 91, lng: 100 } }] } },

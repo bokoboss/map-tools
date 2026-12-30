@@ -1298,13 +1298,19 @@ function loadProject(data, { fitView = false } = {}) {
 function openSavedProject(data) {
     const legacy = data?.drawnShapes;
     const survey = data?.survey;
+    const collections = [data?.markers, data?.shapes, legacy?.features, survey?.tmc, survey?.flows].filter(Array.isArray);
+    // A lone empty array in unrelated JSON is not a blank project. Original
+    // files paired markers with drawnShapes, before the app signature existed.
+    const recognizable = data?.app === 'map-tools-classic' || collections.some(rows => rows.length) ||
+        (Array.isArray(data?.markers) && (Array.isArray(data.shapes) || Array.isArray(legacy?.features) || survey?.layout));
     const validPoint = point => {
         const ll = L.latLng(point);
         return Number.isFinite(ll?.lat) && Math.abs(ll.lat) <= 90 && Number.isFinite(ll.lng);
     };
-    if (!data || (data.app != null && data.app !== 'map-tools-classic') ||
+    if (!recognizable || data.type === 'FeatureCollection' || data.type === 'Feature' ||
+        (data.app != null && data.app !== 'map-tools-classic') ||
         data.version > PROJECT_FORMAT_VERSION ||
-        ![data.markers, data.shapes, legacy?.features, survey?.tmc, survey?.flows].some(Array.isArray) ||
+        !collections.length ||
         [data.markers, data.shapes, survey?.tmc, survey?.flows].some(rows => rows !== undefined && !Array.isArray(rows)) ||
         (!data.shapes && legacy && !Array.isArray(legacy.features)) ||
         data.markers?.some(m => !validPoint(m?.latlng)) ||
@@ -1379,6 +1385,10 @@ fileInput.addEventListener('change', (event) => {
 // Keeps the latest work in this browser so a refresh or closed tab does not lose it.
 // "Save project" files remain the way to keep or share a project.
 let lastAutosave = null;
+// Keep the exact value we read or wrote, including metadata and legacy fields.
+let storedAutosave = null;
+let autosavePaused = false;
+let waitingForLock = false;
 let preserveUnreadBackup = false;
 const saveStatus = getEl('save-status');
 const saveWarning = getEl('save-warning');
@@ -1405,13 +1415,42 @@ function reportSaveFailure(message) {
     saveWarning.hidden = false;
 }
 
+function pauseAutosave() {
+    autosavePaused = true;
+    if (unreadBackup != null) recoveryButton.hidden = false;
+    backupButton.textContent = 'ดาวน์โหลดงานในแท็บนี้';
+    backupButton.onclick = () => saveProjectBtn.click();
+    saveStatus.textContent = 'หยุดบันทึกอัตโนมัติในแท็บนี้';
+    reportSaveFailure('มีแท็บอื่นใช้งานอยู่หรือแก้ไขข้อมูลแล้ว จึงหยุดบันทึกอัตโนมัติในแท็บนี้ ดาวน์โหลดงานก่อนปิดแท็บอื่นแล้วโหลดหน้านี้ใหม่');
+}
+
+// One writer per origin, even when two tabs try to save for the first time
+// together. Release on pagehide so a restored page must claim the lock again.
+function claimAutosave() {
+    if (autosavePaused || !navigator.locks) return;
+    waitingForLock = true;
+    navigator.locks.request(AUTOSAVE_KEY, { ifAvailable: true }, lock => {
+        waitingForLock = false;
+        if (!lock) return pauseAutosave();
+        return new Promise(release => window.addEventListener('pagehide', release, { once: true }));
+    }).catch(() => {
+        // Without Web Locks we still check storage immediately before writing.
+        waitingForLock = false;
+    });
+}
+window.addEventListener('pageshow', event => { if (event.persisted) claimAutosave(); });
+window.addEventListener('storage', event => {
+    if ((event.key === AUTOSAVE_KEY || event.key === null) && event.storageArea === localStorage &&
+        event.newValue !== storedAutosave) pauseAutosave();
+});
+
 function autosavePayload(data) {
     // Panning and the current time alone are not project changes.
     return JSON.stringify({ ...data, savedAt: undefined, view: undefined });
 }
 
 function autosaveNow() {
-    if (study.busy) return;
+    if (study.busy || autosavePaused || waitingForLock) return;
     try {
         const data = serializeProject();
         const emptyMap = data.markers.length === 0 && data.shapes.length === 0 && !flows.length && !tmc.count && !data.survey.tmcColors && !study.hasData();
@@ -1419,17 +1458,19 @@ function autosaveNow() {
         const isEmpty = emptyMap && !data.survey.layout.baseFade && !data.survey.layout.vectorStyle && !data.survey.legendLayout;
         const payload = isEmpty ? '' : autosavePayload(data);
         if (payload === lastAutosave && saveWarning.hidden) return;
+        // Storage notifications can arrive after a timer or beforeunload.
+        // Never overwrite or remove a newer value, even on a retry.
+        if (localStorage.getItem(AUTOSAVE_KEY) !== storedAutosave) return pauseAutosave();
         // Preserve the failed restore verbatim before the first new edit can
         // replace it. Quota errors leave the original autosave untouched.
-        if (preserveUnreadBackup) {
-            const raw = unreadBackup ?? localStorage.getItem(AUTOSAVE_KEY);
-            if (raw != null) {
-                localStorage.setItem(recoveryKey, raw);
-                recoveryButton.hidden = false;
-            }
+        if (preserveUnreadBackup && storedAutosave != null) {
+            localStorage.setItem(recoveryKey, storedAutosave);
+            recoveryButton.hidden = false;
         }
+        const next = isEmpty ? null : JSON.stringify(data);
         if (isEmpty) localStorage.removeItem(AUTOSAVE_KEY);
-        else localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(data));
+        else localStorage.setItem(AUTOSAVE_KEY, next);
+        storedAutosave = next;
         lastAutosave = payload;
         unreadBackup = null;
         backupButton.textContent = 'ดาวน์โหลดไฟล์สำรอง';
@@ -1455,6 +1496,7 @@ function restoreAutosave() {
     preserveUnreadBackup = true;
     try {
         raw = localStorage.getItem(AUTOSAVE_KEY);
+        storedAutosave = raw;
         recoveryButton.hidden = localStorage.getItem(recoveryKey) == null;
     } catch (err) {
         reportSaveFailure('อ่านงานที่บันทึกในเบราว์เซอร์ไม่ได้');
@@ -4761,23 +4803,41 @@ getEl('flow-file').onchange = async event => {
     }
 };
 getEl('flow-apply').onclick = () => {
-    const rows = parseCsv(flowSource.value.replaceAll('\t', ','));
+    // Tabs separate Excel cells. Commas inside those cells belong to the number.
+    const text = flowSource.value;
+    const first = text.trimStart().split(/\r?\n/, 1)[0];
+    let rows;
+    try {
+        rows = parseCsv(text, first.includes('\t') ? '\t' : first.includes(';') ? ';' : ',');
+    } catch (error) {
+        flowError.textContent = error.message;
+        return;
+    }
     const header = (rows.shift() || []).map(cell => cell.trim().toLowerCase());
     const fields = ['from','to','period','volume'].map(key => header.indexOf(key));
-    if (!rows.length || fields.includes(-1)) {
-        flowError.textContent = 'ใส่หัวตาราง from,to,period,volume และข้อมูลอย่างน้อยหนึ่งแถว';
+    if (!rows.length || fields.includes(-1) || new Set(header).size !== header.length) {
+        flowError.textContent = 'ใส่หัวตาราง from,to,period,volume ไม่ซ้ำกัน และข้อมูลอย่างน้อยหนึ่งแถว';
         return;
     }
     const stations = flowStations();
     const parsed = [];
     for (const row of rows) {
-        const [from, to, period, volume] = fields.map(i => (row[i] || '').trim().toUpperCase());
-        if (!stations.get(from) || !stations.get(to) || from === to || !period ||
-            !/^\d+$/.test(volume) || !Number.isSafeInteger(Number(volume))) {
-            flowError.textContent = 'แถว ' + (parsed.length + 2) + ' ตรวจรหัสต้นทางและปลายทางให้ต่างกัน มีอยู่จริงและไม่ซ้ำ ตรวจช่วงเวลาและจำนวนรถเต็มหน่วยตั้งแต่ 0';
+        const line = 'แถว ' + (parsed.length + 2) + ' ';
+        if (row.length !== header.length) {
+            flowError.textContent = line + 'จำนวนคอลัมน์ไม่ตรงกับหัวตาราง ถ้าใช้ CSV ให้เขียน 1200 หรือ "1,200"';
             return;
         }
-        parsed.push({ from, to, period, volume: Number(volume) });
+        const [from, to, period, raw] = fields.map(i => row[i].trim().toUpperCase());
+        if (!stations.get(from) || !stations.get(to) || from === to || !period) {
+            flowError.textContent = line + 'ตรวจรหัสต้นทางและปลายทางให้ต่างกัน มีอยู่จริงและไม่ซ้ำ และระบุช่วงเวลา';
+            return;
+        }
+        const volume = Number(raw.replaceAll(',', ''));
+        if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(raw) || !Number.isSafeInteger(volume)) {
+            flowError.textContent = line + 'ใส่จำนวนรถเต็มหน่วยตั้งแต่ 0 เช่น 1200 หรือ 1,200';
+            return;
+        }
+        parsed.push({ from, to, period, volume });
     }
     setTraffic(parsed, undefined, flowMode.value);
     recordHistory();
@@ -8965,6 +9025,7 @@ getEl('arrange-frame').onclick = () => arrangeSurvey(true, true);
 // --- Restore last session and keep autosaving ---
 study.restore({});
 restoreAutosave();
+claimAutosave();
 applyLabelVisibility();
 updateEmptyState();
 recordHistory();

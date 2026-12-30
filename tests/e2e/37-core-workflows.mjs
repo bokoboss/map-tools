@@ -229,6 +229,8 @@ try {
     await page.waitForSelector('.pin-popup');
     assert.equal(await page.innerText('.pin-popup .pin-name'), 'สนาม <ชื่อ>');
     await click('.pin-popup [data-pin=edit]');
+    await page.selectOption('#pin-type-select', 'mb');
+    await page.fill('#pin-code-input', 'MB-18');
     await page.fill('#pin-label-input', 'สนาม 1');
     await click('#save-pin-btn');
     await search('ลาน');
@@ -246,6 +248,7 @@ try {
     assert.deepEqual((await state()).markers.map(m => m.labelText), ['จุด A', 'สนาม 1', 'ลาน <ชื่อ>', 'ทางเข้า <ชื่อ>']);
     await search('ไม่มีผล');
     await page.waitForFunction(() => document.querySelector('#search-results').textContent === 'ไม่พบผลลัพธ์');
+    assert.equal((await state()).markers[1].code, 'MB-18');
     assert.equal((await state()).markers[2].radii[0].distance, 75);
     await search('13.75, 100.57');
     await click('#cancel-pin-btn');
