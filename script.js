@@ -948,24 +948,20 @@ map.on('contextmenu', function(e) {
         { text: 'เพิ่มหมุดที่นี่', callback: () => showCreateModal(e.latlng) },
         { isSeparator: true },
         { text: `พิกัด: ${lat}, ${lon} <span class="copy-hint">(คลิกเพื่อคัดลอก)</span>`, isInfo: true, copyText: `${lat}, ${lon}` },
-        { text: '<i>กำลังค้นหาที่อยู่...</i>', isInfo: true, id: 'address-info' }
+        { text: '<i>กำลังค้นหาที่อยู่...</i>', isInfo: true }
     ];
     
     showContextMenu(e.containerPoint, menuItems);
 
+    // Each lookup must update only the menu entry created for its coordinates.
+    const addressItem = contextMenu.lastElementChild;
     fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${e.latlng.lat}&lon=${e.latlng.lng}&accept-language=th`)
         .then(response => response.ok ? response.json() : Promise.reject('Network response was not ok'))
         .then(data => {
-            const addressItem = contextMenu.querySelector('.info-item:last-child');
-            if (addressItem) {
-                addressItem.textContent = data.display_name || 'ไม่พบข้อมูลที่อยู่';
-            }
+            addressItem.textContent = data.display_name || 'ไม่พบข้อมูลที่อยู่';
         })
-        .catch(error => {
-            const addressItem = contextMenu.querySelector('.info-item:last-child');
-            if (addressItem) {
-                addressItem.textContent = 'เกิดข้อผิดพลาดในการค้นหา';
-            }
+        .catch(() => {
+            addressItem.textContent = 'เกิดข้อผิดพลาดในการค้นหา';
         });
 });
 

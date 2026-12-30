@@ -29,6 +29,31 @@ try {
     await page.evaluate(() => document.fonts.ready);
     await click('#empty-hint-close');
 
+    // Return the two reverse lookups out of order, as on a slow connection.
+    const reverse = 'https://nominatim.openstreetmap.org/reverse?*';
+    const first = Promise.withResolvers();
+    let count = 0;
+    await page.route(reverse, route => {
+        if (++count === 1) first.resolve(route);
+        else return route.fulfill({ json: { display_name: 'ตำแหน่งล่าสุด' } });
+    });
+    const requested = page.waitForRequest(reverse);
+    await rightClick(450, 360);
+    await requested;
+    const delayed = await first.promise;
+    await rightClick(730, 475);
+    const address = page.locator('#context-menu .info-item').last();
+    await page.getByText('ตำแหน่งล่าสุด', { exact: true }).waitFor();
+    const done = page.waitForEvent('requestfinished', req => req === delayed.request());
+    await delayed.fulfill({ json: { display_name: 'ตำแหน่งเดิม' } });
+    await done;
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await address.textContent(), 'ตำแหน่งล่าสุด');
+    await context('เพิ่มหมุดที่นี่');
+    await click('#cancel-pin-btn');
+    assert.equal((await state()).markers.length, 0);
+    console.log('PASS reverse lookup belongs to the selected location and cancel adds no pin');
+
     // Context-menu rotation and rotation within the text editor have different return paths.
     const addText = async (x, text) => {
         await tool('#add-text-btn');
