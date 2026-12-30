@@ -40,6 +40,14 @@ const originals = () => page.evaluate(() => currentLayer.getMaplibreMap().getSty
 
 async function checkMap(openFreeMap) {
     await ready();
+    // A rapid undo and redo can leave label tiles from the previous filter
+    // fading out after loaded() becomes true. Inspect the completed frame.
+    await page.evaluate(() => new Promise((resolve, reject) => {
+        const gl = currentLayer.getMaplibreMap();
+        const timer = setTimeout(() => reject(new Error('Vector redraw did not finish')), 30000);
+        gl.once('idle', () => { clearTimeout(timer); resolve(); });
+        gl.triggerRepaint();
+    }));
     const facts = await page.evaluate(() => {
         const gl = currentLayer.getMaplibreMap(), layers = gl.getStyle().layers;
         const features = gl.queryRenderedFeatures();

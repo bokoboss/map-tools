@@ -2131,13 +2131,37 @@ function inArea(area, point) {
     return point.x >= area.left && point.x < area.right && point.y >= area.top && point.y < area.bottom;
 }
 
+function reportIntersects(a, b) {
+    if (a.radius && b.radius) return Math.hypot(a.x - b.x, a.y - b.y) < a.radius + b.radius;
+    if (b.radius) return reportIntersects(b, a);
+    if (a.radius) return Math.hypot(Math.max(b.left - a.x, a.x - b.right, 0),
+        Math.max(b.top - a.y, a.y - b.bottom, 0)) < a.radius;
+    return a.right > b.left && a.bottom > b.top && a.left < b.right && a.top < b.bottom;
+}
+
 // Measure the rendered elements, not only the geographic anchors. A name
 // above a circle and Leaflet's offset label both extend beyond the pin.
-function clippedItems(visible = [], review) {
+function clippedItems(visible = [], review, outside) {
+    const disc = rect => ({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, radius: rect.width / 2 });
+    const diagramParts = element => [
+        disc(element.querySelector('.tmc-art > svg > circle').getBoundingClientRect()),
+        element.querySelector('.tmc-art > svg > rect').getBoundingClientRect()
+    ];
     const area = exportArea(), issues = [];
     const kindName = { bubble: 'วง TMC', badge: 'เลข TMC', round: 'หมุด', pin: 'หมุด', label: 'ป้าย' };
     function check(point, element, name, kind, owner) {
-        if (!inArea(area, map.latLngToContainerPoint(point))) return;
+        if (!inArea(area, map.latLngToContainerPoint(point))) {
+            // A diagram can extend onto the page even when its anchor is
+            // outside. Keep it out of traffic totals but flag the broken leader.
+            if (kind !== 'bubble' || !element || !reportIntersects(element.getBoundingClientRect(), area) ||
+                !diagramParts(element).some(part => reportIntersects(part, area))) return;
+            const text = name + ' · พิกัดอยู่นอกกรอบ';
+            const issue = { text, detail: 'เลื่อนแผนที่ให้เห็นทั้งจุดสำรวจและวง', targets: [{ kind: 'badge', owner }], outside: true };
+            issues.push(text);
+            review?.push(issue);
+            outside?.push(issue);
+            return;
+        }
         const focus = { kind, owner };
         if (review && kind === 'bubble') checkDiagram(review, owner, name, element);
         function clipped(reason) {
@@ -2157,11 +2181,7 @@ function clippedItems(visible = [], review) {
         if (review && kind === 'label') checkLabelSize(review, name, parseFloat(getComputedStyle(element).fontSize), focus);
         // The corners of a TMC drawing are transparent. Count its caption
         // and disc as one object, even when both touch the same label.
-        const disc = rect => ({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, radius: rect.width / 2 });
-        const parts = kind === 'bubble' ? [
-            disc(element.querySelector('.tmc-art > svg > circle').getBoundingClientRect()),
-            element.querySelector('.tmc-art > svg > rect').getBoundingClientRect()
-        ] : [kind === 'badge' || kind === 'round' ? disc(r) : r];
+        const parts = kind === 'bubble' ? diagramParts(element) : [kind === 'badge' || kind === 'round' ? disc(r) : r];
         visible.push({ name, r, parts, kind: kindName[kind], focus });
     }
     if (!hiddenLayers.has('tmc')) tmc.checkBounds(check);
@@ -2176,8 +2196,8 @@ function clippedItems(visible = [], review) {
     return issues;
 }
 
-function exportIssues(review) {
-    const items = [], clipped = clippedItems(items, review), pairs = [];
+function exportIssues(review, outside) {
+    const items = [], clipped = clippedItems(items, review, outside), pairs = [];
     if (review && exportLegend.checked) {
         const source = exportPaper.value === 'screen' ? map.getContainer() : exportFrame;
         const r = source.querySelector('.survey-legend')?.getBoundingClientRect();
@@ -2185,20 +2205,13 @@ function exportIssues(review) {
     }
     const categories = new Map();
     let count = 0;
-    function intersects(a, b) {
-        if (a.radius && b.radius) return Math.hypot(a.x - b.x, a.y - b.y) < a.radius + b.radius;
-        if (b.radius) return intersects(b, a);
-        if (a.radius) return Math.hypot(Math.max(b.left - a.x, a.x - b.right, 0),
-            Math.max(b.top - a.y, a.y - b.bottom, 0)) < a.radius;
-        return a.right > b.left && a.bottom > b.top && a.left < b.right && a.top < b.bottom;
-    }
     items.sort((a, b) => a.r.left - b.r.left);
     for (let i = 0; i < items.length; i++) {
         const a = items[i];
         for (let j = i + 1; j < items.length && items[j].r.left < a.r.right; j++) {
             const b = items[j];
             if (a.r.bottom <= b.r.top || a.r.top >= b.r.bottom) continue;
-            if (!a.parts.some(x => b.parts.some(y => intersects(x, y)))) continue;
+            if (!a.parts.some(x => b.parts.some(y => reportIntersects(x, y)))) continue;
             count++;
             const category = [a.kind, b.kind].sort().join(' กับ ');
             categories.set(category, (categories.get(category) || 0) + 1);
@@ -2308,7 +2321,15 @@ function locateReportIssue(issue) {
         } else element = kind === 'label' ? owner.getTooltip()?.getElement() : owner.getElement();
         if (!element) continue;
         const bounds = element.getBoundingClientRect();
-        if (bounds.right <= area.left || bounds.left >= area.right || bounds.bottom <= area.top || bounds.top >= area.bottom) {
+        if (issue.outside) {
+            // Pan just far enough to see the point. Keep the current zoom and offsets.
+            const p = map.latLngToContainerPoint(owner.point);
+            const delta = (v, lo, hi) => {
+                const pad = Math.min(36, (hi - lo) / 2);
+                return v - Math.min(hi - pad, Math.max(lo + pad, v));
+            };
+            map.panBy([delta(p.x, area.left, area.right), delta(p.y, area.top, area.bottom)], { animate: false });
+        } else if (bounds.right <= area.left || bounds.left >= area.right || bounds.bottom <= area.top || bounds.top >= area.bottom) {
             map.panBy([bounds.x + bounds.width / 2 - area.x - area.width / 2,
                 bounds.y + bounds.height / 2 - area.y - area.height / 2], { animate: false });
         }
@@ -2340,7 +2361,7 @@ function showReportReview(reports, openJob) {
             };
         }
     }
-    getEl('review-guide').textContent = 'ตรวจเฉพาะจุดในกรอบและชั้นที่เปิดอยู่ · เตือนเมื่อตัวเลขหรือป้ายเล็กกว่า 8 pt บนกระดาษ หรือ 12 px ในภาพทั่วไป' +
+    getEl('review-guide').textContent = 'ตรวจจุดและวงที่เห็นในกรอบจากชั้นที่เปิดอยู่ · เตือนเมื่อตัวเลขหรือป้ายเล็กกว่า 8 pt บนกระดาษ หรือ 12 px ในภาพทั่วไป' +
         (flagged.some(r => r.issues.some(i => i.movement)) ? ' · ช่องว่างคือยังไม่มีปริมาณฐาน ส่วน 0 นับว่ากรอกแล้ว' : '');
     getEl('review-arrange').hidden = !!openJob || !flagged.some(r => r.issues.some(i => i.targets && !i.detail));
     if (!reviewDialog.open) reviewDialog.showModal();
@@ -2367,7 +2388,9 @@ async function checkExportFrame(batch) {
     for (;;) {
         if (exportPanel.classList.contains('hidden') || getEl('export-run-btn').disabled) return false;
         layoutExportFrame();
-        const { clipped, pairs, count, summary } = exportIssues();
+        const outside = [];
+        const { clipped, pairs, count, summary } = exportIssues(undefined, outside);
+        const locate = outside[0];
         if (!clipped.length && !count) return true;
         getEl('crop-title').textContent = [count && 'ซ้อนกัน ' + count + ' คู่',
             clipped.length && 'แสดงไม่ครบ ' + clipped.length + ' รายการ'].filter(Boolean).join(' · ');
@@ -2375,7 +2398,8 @@ async function checkExportFrame(batch) {
         getEl('crop-summary').textContent = summary;
         const locked = activeLayout().lockManual && (markers.some(labelLockedFor) || tmc.serialize().some(d => d.positionLocked));
         getEl('crop-context').textContent = (batch ? getEl('batch-status').textContent + ' · ' : '') +
-            (fitted ? 'จัดแล้วแต่พื้นที่ยังไม่พอ ลองซูมเข้าหรือขยับป้ายและวง' : 'เมื่อจัดอัตโนมัติ ระบบจะตรวจซ้ำก่อนส่งออก') +
+            (locate ? (batch ? 'กลับไปแก้มุมมองให้เห็นจุดสำรวจก่อนส่งออกทั้งชุด' : 'กดดูจุดเพื่อเลื่อนแผนที่ แล้วตรวจกรอบก่อนส่งออกอีกครั้ง') :
+                fitted ? 'จัดแล้วแต่พื้นที่ยังไม่พอ ลองซูมเข้าหรือขยับป้ายและวง' : 'เมื่อจัดอัตโนมัติ ระบบจะตรวจซ้ำก่อนส่งออก') +
             (locked ? ' · ล็อกตำแหน่งที่ลากเองอยู่' : '') +
             (tmc.serialize().some(d => d.layoutLocked) ? ' · ปลดล็อกวงได้ในเมนูจัดแนววง' : '') +
             (batch ? ' · กลับไปแก้จะหยุดทั้งชุด' : '');
@@ -2384,10 +2408,17 @@ async function checkExportFrame(batch) {
             li.textContent = text;
             return li;
         }));
-        dialog.querySelector('[value=fit]').hidden = fitted;
+        const primary = dialog.querySelector('.export-btn-primary');
+        primary.hidden = locate ? !!batch : fitted;
+        primary.value = locate ? 'locate' : 'fit';
+        primary.textContent = locate ? 'ดูจุดนอกกรอบ' : 'จัดให้อัตโนมัติ';
         dialog.returnValue = 'edit';
         dialog.showModal();
         await new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
+        if (dialog.returnValue === 'locate' && locate && !batch) {
+            locateReportIssue(locate);
+            return false;
+        }
         if (dialog.returnValue !== 'fit') return dialog.returnValue === 'keep';
         arrangeSurvey(true, true);
         fitted = true;

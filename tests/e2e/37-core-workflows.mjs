@@ -38,10 +38,12 @@ try {
         else return route.fulfill({ json: { display_name: 'ตำแหน่งล่าสุด' } });
     });
     const requested = page.waitForRequest(reverse);
-    await rightClick(450, 360);
+    // Choose the second point up and to the left so a wider platform font
+    // cannot place it under the first context menu.
+    await rightClick(860, 480);
     await requested;
     const delayed = await first.promise;
-    await rightClick(730, 475);
+    await Promise.all([page.waitForResponse(reverse), rightClick(350, 280)]);
     const address = page.locator('#context-menu .info-item').last();
     await page.getByText('ตำแหน่งล่าสุด', { exact: true }).waitFor();
     const done = page.waitForEvent('requestfinished', req => req === delayed.request());

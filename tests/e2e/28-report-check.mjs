@@ -164,6 +164,35 @@ try {
     assert.equal(result.tmc[0].counts[9].pm, 9);
     assert.equal(result.scenarios.find(s => s.name === 'ชุดเดิม').state.tmc[0].counts[9].pm, 0);
     console.log('PASS batch review checks each view, scenario and time, restores state and opens only the selected scenario');
+
+    // A diagram can enter the paper before its numbered survey point.
+    await page.evaluate(() => {
+        loadProject({ survey: { tmc: [{ id: 1, name: 'วงริมภาพ', point: map.getCenter(), offset: [200, 190], size: 238,
+            counts: Array.from({ length: 16 }, () => ({ am: 100 })) }] } });
+        recordHistory();
+    });
+    await click('export-image-btn');
+    await page.selectOption('#export-paper', 'a4l');
+    const edge = () => page.evaluate(() => {
+        const area = exportArea(), p = map.latLngToContainerPoint(tmc.serialize()[0].point);
+        map.panBy([p.x - area.left - area.width / 3, p.y - area.top + 35], { animate: false });
+    });
+    await edge();
+    const beforeEdge = (await project()).survey.tmc;
+    await click('report-check');
+    assert.match(await rows.first().innerText(), /วงริมภาพ.*พิกัดอยู่นอกกรอบ/);
+    await button('ดูจุด').click();
+    assert.deepEqual(await page.evaluate(() => clippedItems()), []);
+    await edge();
+    await click('export-pdf');
+    await page.waitForSelector('#crop-warning[open]');
+    assert.match(await page.innerText('#crop-items'), /พิกัดอยู่นอกกรอบ/);
+    await page.click('#crop-warning [value=locate]');
+    await page.waitForFunction(() => clippedItems().length === 0);
+    assert.ok(await page.isVisible('#export-panel') && !await page.isVisible('#pdf-preview'));
+    await click('export-cancel-btn');
+    assert.deepEqual((await project()).survey.tmc, beforeEdge);
+    console.log('PASS find the off-page TMC point from a visible diagram before export without changing survey data');
     assert.deepEqual(errors, []);
 } finally {
     await browser.close();
